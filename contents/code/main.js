@@ -281,6 +281,89 @@
         return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
     }
 
+    // ── Delayed minimize (KWin 6.8 workaround) ──────────────────────────────
+    //
+    // Hiding parks the window off-screen so the slide effect can animate it, but
+    // KWin 6.8 pulls a parked window back into view ~2.5 s later. Minimizing it
+    // stops that (KWin never un-minimizes on its own). We want the animation
+    // first, so the minimize is deferred — and KWin scripting has no timers, so
+    // the wait is built from chained asynchronous D-Bus round trips (~1.8 ms
+    // each on this machine). Measured, not blocking: each call returns
+    // immediately and the callback is driven by the event loop.
+    var MINIMIZE_DELAY_MS = (function () {
+        var raw = parseInt(readConfig("minimizeDelayMs", 300), 10);
+        if (isNaN(raw) || raw < 0) return 300;
+        return raw;
+    })();
+
+    var hideTokens = {}; // trackingKey → token; bumping it cancels a pending minimize
+
+    function cancelPendingMinimize(trackingKey) {
+        hideTokens[trackingKey] = (hideTokens[trackingKey] || 0) + 1;
+    }
+
+    function scheduleMinimize(trackingKey, win, delayMs, startOpacity) {
+        cancelPendingMinimize(trackingKey);
+        var token = hideTokens[trackingKey];
+        var start = Date.now();
+        var from = (typeof startOpacity === "number" && startOpacity > 0) ? startOpacity : 1.0;
+        function tick() {
+            if (hideTokens[trackingKey] !== token) {
+                // Shown again while fading: give the opacity back.
+                try {
+                    win.opacity = from;
+                } catch (e) {
+                    void e;
+                }
+                return;
+            }
+            if (hiddenWindows[trackingKey] === undefined) return; // untracked
+            var elapsed = Date.now() - start;
+            if (elapsed >= delayMs) {
+                try {
+                    win.opacity = 0;
+                    win.minimized = true;
+                    dbg(
+                        "hidden → opacity 0 + minimized after " +
+                            elapsed +
+                            " ms (" +
+                            delayMs +
+                            " ms budget)",
+                    );
+                } catch (e) {
+                    void e;
+                }
+                return;
+            }
+            // Step the fade with the elapsed fraction so it tracks real time.
+            try {
+                win.opacity = from * (1 - elapsed / delayMs);
+            } catch (e) {
+                void e;
+            }
+            try {
+                callDBus(
+                    "org.kde.KWin",
+                    "/KWin",
+                    "org.kde.KWin",
+                    "supportInformation",
+                    function () {
+                        tick();
+                    },
+                );
+            } catch (e) {
+                void e;
+                try {
+                    win.opacity = 0;
+                    win.minimized = true;
+                } catch (e2) {
+                    void e2;
+                }
+            }
+        }
+        tick();
+    }
+
     function hideWindow(trackingKey) {
         var cls = resolveClass(trackingKey);
         if (!cls) return; // temp slot, never bound — nothing to hide
@@ -339,10 +422,20 @@
             height: g.height,
         };
 
+        // Let the slide-out play, then minimize (see scheduleMinimize).
+        scheduleMinimize(
+            trackingKey,
+            win,
+            MINIMIZE_DELAY_MS,
+            (slot.opacity || 100) / 100.0,
+        );
+
         dbg(
             "auto/shortcut hide → " +
                 cls +
-                "\nAction: hidden (slide-out, " +
+                "\nAction: hidden (slide-out + minimize in " +
+                MINIMIZE_DELAY_MS +
+                " ms, " +
                 direction +
                 ")",
         );
@@ -484,6 +577,9 @@
         }
 
         if (isHidden) {
+            // A delayed minimize may still be pending — cancel it, this window
+            // is being shown right now.
+            cancelPendingMinimize(trackingKey);
             // Window is parked at y = -height (off-screen by our script).
             // Always recompute geometry for the target screen — restoring the
             // saved position would put the window on the wrong screen if the

@@ -57,6 +57,7 @@ Item {
     // Dock (global) — shared offset + the three dock shortcuts. Defaults
     // mirror main.js readDockOffset()/readConfig keys exactly (fixed by A3).
     property int    dockOffsetPx:           24
+    property int    minimizeDelayMs:        300
     property string dockLeftShortcut:       "Ctrl+Shift+Left"
     property string dockRightShortcut:      "Ctrl+Shift+Right"
     property string dockReleaseAllShortcut: "Ctrl+Shift+H"
@@ -136,6 +137,7 @@ Item {
             releaseTempSlotShortcut = data.releaseTempSlotShortcut || "Meta+Shift+X"
             listShortcutsShortcut   = data.listShortcutsShortcut   || "Meta+Shift+S"
             dockOffsetPx           = data.dockOffsetPx           !== undefined ? data.dockOffsetPx : 24
+            minimizeDelayMs        = data.minimizeDelayMs        !== undefined ? data.minimizeDelayMs : 300
             dockLeftShortcut       = data.dockLeftShortcut       || "Ctrl+Shift+Left"
             dockRightShortcut      = data.dockRightShortcut      || "Ctrl+Shift+Right"
             dockReleaseAllShortcut = data.dockReleaseAllShortcut || "Ctrl+Shift+H"
@@ -419,6 +421,7 @@ Item {
             releaseTempSlotShortcut: releaseTempSlotShortcut,
             listShortcutsShortcut:   listShortcutsShortcut,
             dockOffsetPx:          dockOffsetPx,
+            minimizeDelayMs:       minimizeDelayMs,
             dockLeftShortcut:      dockLeftShortcut,
             dockRightShortcut:     dockRightShortcut,
             dockReleaseAllShortcut: dockReleaseAllShortcut,
@@ -1647,6 +1650,35 @@ Item {
                                 }
                                 onValueModified: {
                                     root.dockOffsetPx = value
+                                    dirty = true
+                                }
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Kirigami.Units.smallSpacing
+
+                            Controls.Label {
+                                text: qsTr("Minimize hidden dropdown after")
+                                Layout.alignment: Qt.AlignVCenter
+                                Layout.fillWidth: true
+                                Controls.ToolTip.text: qsTr("A hidden dropdown slides out, fades, and is then minimized to stay hidden on KWin 6.8. This is how long the slide/fade may run before the minimize. Needs a script reload (Apply does it).")
+                                Controls.ToolTip.visible: hovered
+                            }
+
+                            Controls.SpinBox {
+                                Layout.preferredWidth: 120
+                                from: 0; to: 2000; stepSize: 50
+                                value: root.minimizeDelayMs
+                                editable: true
+                                textFromValue: function(v) { return v + qsTr(" ms") }
+                                valueFromText: function(t) {
+                                    var n = parseInt(t)
+                                    return isNaN(n) ? from : Math.max(from, Math.min(to, n))
+                                }
+                                onValueModified: {
+                                    root.minimizeDelayMs = value
                                     dirty = true
                                 }
                             }
