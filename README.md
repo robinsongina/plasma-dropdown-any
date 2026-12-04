@@ -29,9 +29,11 @@ No build step, no compiler, no `-dev`/`-devel` packages. The KWin script is plai
 
 ---
 
-## Slide animation
+## Slide animation and hiding
 
-The script hides windows by moving them off-screen (`y = -height`) instead of minimizing, so any geometry-change effect can animate the slide.
+Hiding a dropdown is a three-step dance: the window **slides** off-screen (so a geometry-change effect can animate it), its **opacity fades** to zero, and it is then **minimized** after a short budget — `minimizeDelayMs` in `[Script-plasma-dropdown-any]`, default **300 ms**, editable in the widget's **Dock** card.
+
+The minimize is what actually keeps it hidden. KWin 6.8 runs an internal pass roughly 2.5 s after a window is parked fully off-screen that pulls it back into the work area (and, for a vertically parked window, guarantees a visible strip via its minimum-visible-area rule). KWin never un-minimizes a window on its own, so a minimized dropdown stays gone. Because KWin scripting has no timers (`typeof setTimeout` is `undefined`), the delay is built from chained asynchronous D-Bus round trips — measured at ~1.8 ms each, so a 300 ms budget is about 170 of them and does not block the compositor. Showing a slot mid-fade cancels the pending minimize and restores the opacity.
 
 For a smooth Yakuake-style slide, install **[kwin4_effect_geometry_change](https://github.com/peterfajdiga/kwin4_effect_geometry_change)** and enable it in:
 

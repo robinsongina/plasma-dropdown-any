@@ -72,7 +72,8 @@ These are non-obvious platform limitations. Violating them produces silent failu
 
 ```
 hiddenWindows   windowClass → { x, y, width, height, savedOpacity }
-                Defined ⟺ window is parked off-screen at y = -height by us.
+                Defined ⟺ window is hidden by us (parked off-screen, faded to
+                opacity 0 and then minimized — see scheduleMinimize()).
 
 slotConfig      windowClass → { idx, widthPct, heightPct, screenTarget,
                                 opacity, allDesktops, autoHide }
@@ -101,7 +102,9 @@ resizeActive(dw, dh)
 
 ### Hide/show invariant
 
-The `hiddenWindows[cls]` map is the single source of truth for "is this window currently parked off-screen by us?". Both `hideWindow()` and the `windowActivated` handler gate on it. Never check `win.active` to determine hidden state — it's volatile when focus changes.
+The `hiddenWindows[cls]` map is the single source of truth for "is this window hidden by us?". Both `hideWindow()` and the `windowActivated` handler gate on it. Never check `win.active` (volatile when focus changes) or `win.minimized` (also true for a window the user minimized) to determine hidden state.
+
+The resting state of a hidden dropdown is **minimized**, not parked: KWin 6.8 re-homes off-screen windows after ~2.5 s, but never un-minimizes one. The hide therefore parks the window (so the effect animates it), fades opacity to 0 and minimizes it after `minimizeDelayMs` (default 300 ms). `scheduleMinimize()` implements that delay with chained asynchronous D-Bus round trips, because the scripting engine has no timers.
 
 ---
 
@@ -169,9 +172,9 @@ qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.start
 
 ## Slide animation
 
-The script does NOT use KWin's built-in minimize animation. Windows are hidden by moving them to `y = -height` (off-screen). Animation is provided by the external effect **[kwin4_effect_geometry_change](https://github.com/peterfajdiga/kwin4_effect_geometry_change)**, which animates any `frameGeometry` transition.
+Windows are hidden by moving them to `y = -height` (off-screen) so the geometry-change effect can animate the slide, **then** fading them out and minimizing them at the end of the budget. The animation itself is provided by **[kwin4_effect_geometry_change](https://github.com/peterfajdiga/kwin4_effect_geometry_change)** (or the bundled effect), which animates any `frameGeometry` transition.
 
-Do not use `win.minimized = true` for hiding — the effect skips minimized windows.
+Minimizing on its own (without the park) is what an earlier iteration did — it works for hiding but drops the animation. Minimizing too late (after ~2.5 s) is worse: KWin has already re-homed the window by then.
 
 ---
 
