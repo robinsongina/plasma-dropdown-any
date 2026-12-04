@@ -582,10 +582,17 @@ Item {
                     Controls.TabButton { text: qsTr("Slots") }
                     Controls.TabButton { text: qsTr("Temporary slots") }
                     Controls.TabButton { text: qsTr("Tile pairs") }
+                    Controls.TabButton { text: qsTr("Dock") }
                 }
 
                 contentItem: StackLayout {
+                    id: slotsStack
                     currentIndex: slotsTabBar.currentIndex
+                    // StackLayout sized to its TALLEST page by default, so the
+                    // card kept the height of the most populated tab (many slots
+                    // -> tall card even on the Temporary slots tab with one
+                    // row). Bind the height to the page being shown instead.
+                    Layout.preferredHeight: currentItem ? currentItem.implicitHeight : 0
 
                     // ── Slots tab ────────────────────────────────────────────
                     ColumnLayout {
@@ -1549,6 +1556,136 @@ Item {
                         onClicked: addTile()
                     }
                     } // end Tile pairs tab
+                    ColumnLayout {
+                        spacing: 0
+                        id: dockTabPage
+                    // ── Dock ─────────────────────────────────────────────────────────
+                    // Global offset for the dock feature: any focused window is parked
+                    // at its own screen's left/right edge with a dockOffsetPx sliver
+                    // visible. Applies on script reload, which save triggers.
+                    Kirigami.Card {
+                        Layout.fillWidth: true
+    
+                        header: Kirigami.Heading {
+                            level: 3
+                            padding: Kirigami.Units.smallSpacing
+                            text: qsTr("Dock")
+                        }
+    
+                        contentItem: ColumnLayout {
+                            spacing: Kirigami.Units.smallSpacing
+    
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: Kirigami.Units.smallSpacing
+    
+                                Controls.Label {
+                                    text: qsTr("Visible sliver width")
+                                    Layout.alignment: Qt.AlignVCenter
+                                    Layout.fillWidth: true
+                                }
+    
+                                Controls.SpinBox {
+                                    Layout.preferredWidth: 120
+                                    from: 1; to: 400; stepSize: 4
+                                    value: root.dockOffsetPx
+                                    editable: true
+                                    textFromValue: function(v) { return v + qsTr(" px") }
+                                    valueFromText: function(t) {
+                                        var n = parseInt(t)
+                                        return isNaN(n) ? from : Math.max(from, Math.min(to, n))
+                                    }
+                                    onValueModified: {
+                                        root.dockOffsetPx = value
+                                        dirty = true
+                                    }
+                                }
+                            }
+    
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: Kirigami.Units.smallSpacing
+    
+                                Controls.Label {
+                                    text: qsTr("Minimize hidden dropdown after")
+                                    Layout.alignment: Qt.AlignVCenter
+                                    Layout.fillWidth: true
+                                    Controls.ToolTip.text: qsTr("A hidden dropdown slides out, fades, and is then minimized to stay hidden on KWin 6.8. This is how long the slide/fade may run before the minimize. Needs a script reload (Apply does it).")
+                                    Controls.ToolTip.visible: hovered
+                                }
+    
+                                Controls.SpinBox {
+                                    Layout.preferredWidth: 120
+                                    from: 0; to: 2000; stepSize: 50
+                                    value: root.minimizeDelayMs
+                                    editable: true
+                                    textFromValue: function(v) { return v + qsTr(" ms") }
+                                    valueFromText: function(t) {
+                                        var n = parseInt(t)
+                                        return isNaN(n) ? from : Math.max(from, Math.min(to, n))
+                                    }
+                                    onValueModified: {
+                                        root.minimizeDelayMs = value
+                                        dirty = true
+                                    }
+                                }
+                            }
+    
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: Kirigami.Units.smallSpacing
+    
+                                Controls.Label {
+                                    text: qsTr("Style")
+                                    Layout.alignment: Qt.AlignVCenter
+                                }
+    
+                                Controls.ComboBox {
+                                    Layout.preferredWidth: 130
+                                    model: ["Smooth", "Elastic", "Bounce", "Back", "Linear", "Flip3D"]
+                                    currentIndex: {
+                                        var idx = root.styleValues.indexOf(root.dockStyle)
+                                        return idx >= 0 ? idx : 0
+                                    }
+                                    onActivated: function(idx) {
+                                        root.dockStyle = root.styleValues[idx]
+                                        dirty = true
+                                    }
+                                }
+    
+                                Controls.Label {
+                                    text: qsTr("Duration")
+                                    Layout.alignment: Qt.AlignVCenter
+                                }
+    
+                                Controls.SpinBox {
+                                    Layout.preferredWidth: 120
+                                    from: 50; to: 1000; stepSize: 50
+                                    value: root.dockDurationMs
+                                    editable: true
+                                    textFromValue: function(v) { return v + qsTr(" ms") }
+                                    valueFromText: function(t) {
+                                        var n = parseInt(t)
+                                        return isNaN(n) ? from : Math.max(from, Math.min(to, n))
+                                    }
+                                    onValueModified: {
+                                        root.dockDurationMs = value
+                                        dirty = true
+                                    }
+                                }
+    
+                                Item { Layout.fillWidth: true }
+                            }
+    
+                            Controls.Label {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                color: Kirigami.Theme.disabledTextColor
+                                text: qsTr("Applies to any focused window. Minimized, maximized, fullscreen, and panel windows are skipped. Ctrl+Shift+Left / Ctrl+Shift+Right may collide with in-app shortcuts — remap in System Settings → Shortcuts if a second registration loses. The offset applies after the script reloads (Apply saves and reloads).")
+                            }
+                        }
+                    }
+                    } // end Dock tab
                 }
             }
 
@@ -1612,132 +1749,6 @@ Item {
                 }
             }
 
-                // ── Dock ─────────────────────────────────────────────────────────
-                // Global offset for the dock feature: any focused window is parked
-                // at its own screen's left/right edge with a dockOffsetPx sliver
-                // visible. Applies on script reload, which save triggers.
-                Kirigami.Card {
-                    Layout.fillWidth: true
-
-                    header: Kirigami.Heading {
-                        level: 3
-                        padding: Kirigami.Units.smallSpacing
-                        text: qsTr("Dock")
-                    }
-
-                    contentItem: ColumnLayout {
-                        spacing: Kirigami.Units.smallSpacing
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Kirigami.Units.smallSpacing
-
-                            Controls.Label {
-                                text: qsTr("Visible sliver width")
-                                Layout.alignment: Qt.AlignVCenter
-                                Layout.fillWidth: true
-                            }
-
-                            Controls.SpinBox {
-                                Layout.preferredWidth: 120
-                                from: 1; to: 400; stepSize: 4
-                                value: root.dockOffsetPx
-                                editable: true
-                                textFromValue: function(v) { return v + qsTr(" px") }
-                                valueFromText: function(t) {
-                                    var n = parseInt(t)
-                                    return isNaN(n) ? from : Math.max(from, Math.min(to, n))
-                                }
-                                onValueModified: {
-                                    root.dockOffsetPx = value
-                                    dirty = true
-                                }
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Kirigami.Units.smallSpacing
-
-                            Controls.Label {
-                                text: qsTr("Minimize hidden dropdown after")
-                                Layout.alignment: Qt.AlignVCenter
-                                Layout.fillWidth: true
-                                Controls.ToolTip.text: qsTr("A hidden dropdown slides out, fades, and is then minimized to stay hidden on KWin 6.8. This is how long the slide/fade may run before the minimize. Needs a script reload (Apply does it).")
-                                Controls.ToolTip.visible: hovered
-                            }
-
-                            Controls.SpinBox {
-                                Layout.preferredWidth: 120
-                                from: 0; to: 2000; stepSize: 50
-                                value: root.minimizeDelayMs
-                                editable: true
-                                textFromValue: function(v) { return v + qsTr(" ms") }
-                                valueFromText: function(t) {
-                                    var n = parseInt(t)
-                                    return isNaN(n) ? from : Math.max(from, Math.min(to, n))
-                                }
-                                onValueModified: {
-                                    root.minimizeDelayMs = value
-                                    dirty = true
-                                }
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Kirigami.Units.smallSpacing
-
-                            Controls.Label {
-                                text: qsTr("Style")
-                                Layout.alignment: Qt.AlignVCenter
-                            }
-
-                            Controls.ComboBox {
-                                Layout.preferredWidth: 130
-                                model: ["Smooth", "Elastic", "Bounce", "Back", "Linear", "Flip3D"]
-                                currentIndex: {
-                                    var idx = root.styleValues.indexOf(root.dockStyle)
-                                    return idx >= 0 ? idx : 0
-                                }
-                                onActivated: function(idx) {
-                                    root.dockStyle = root.styleValues[idx]
-                                    dirty = true
-                                }
-                            }
-
-                            Controls.Label {
-                                text: qsTr("Duration")
-                                Layout.alignment: Qt.AlignVCenter
-                            }
-
-                            Controls.SpinBox {
-                                Layout.preferredWidth: 120
-                                from: 50; to: 1000; stepSize: 50
-                                value: root.dockDurationMs
-                                editable: true
-                                textFromValue: function(v) { return v + qsTr(" ms") }
-                                valueFromText: function(t) {
-                                    var n = parseInt(t)
-                                    return isNaN(n) ? from : Math.max(from, Math.min(to, n))
-                                }
-                                onValueModified: {
-                                    root.dockDurationMs = value
-                                    dirty = true
-                                }
-                            }
-
-                            Item { Layout.fillWidth: true }
-                        }
-
-                        Controls.Label {
-                            Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
-                            color: Kirigami.Theme.disabledTextColor
-                            text: qsTr("Applies to any focused window. Minimized, maximized, fullscreen, and panel windows are skipped. Ctrl+Shift+Left / Ctrl+Shift+Right may collide with in-app shortcuts — remap in System Settings → Shortcuts if a second registration loses. The offset applies after the script reloads (Apply saves and reloads).")
-                        }
-                    }
-                }
 
                 // ── Developer options ─────────────────────────────────────────────
             Kirigami.Card {
