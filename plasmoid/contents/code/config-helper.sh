@@ -187,6 +187,8 @@ list_shortcuts_shortcut    = kread("listShortcutsShortcut",    "Meta+Shift+S")
 # Dock (global) — shared offset + the three dock shortcuts. Defaults must
 # mirror main.js readDockOffset()/readConfig keys exactly (fixed by A3).
 dock_offset_px         = to_int(kread("dockOffsetPx",         "24"), 24)
+# Delay before a hidden dropdown is minimized (KWin 6.8 off-screen recovery).
+minimize_delay_ms      = to_int(kread("minimizeDelayMs",      "300"), 300)
 
 # Cross-write the dock offset into the slide effect's own group (same
 # pattern as ManagedClasses/TempSlot* in save below) so
@@ -254,6 +256,7 @@ print(json.dumps({
     "tempSlotAnimationStyle":    temp_slot_animation_style,
     "tempSlotAnimationDuration": temp_slot_animation_duration,
     "dockOffsetPx":          dock_offset_px,
+    "minimizeDelayMs":       minimize_delay_ms,
     "dockLeftShortcut":      dock_left_shortcut,
     "dockRightShortcut":     dock_right_shortcut,
     "dockReleaseAllShortcut": dock_release_all_shortcut,
@@ -363,6 +366,8 @@ global_shortcuts = {
 # names above (DropdownDock*) must match registerShortcut first arguments.
 kwrite("--file", "kwinrc", "--group", kwin_group,
        "--key", "dockOffsetPx", str(data.get("dockOffsetPx", 24)))
+kwrite("--file", "kwinrc", "--group", kwin_group,
+       "--key", "minimizeDelayMs", str(data.get("minimizeDelayMs", 300)))
 # Cross-write dockOffsetPx into the slide effect's own group (same
 # pattern as ManagedClasses/TempSlot* below) — the effect can only read
 # [Effect-plasma-dropdown-any-slide], so hover's sliver math needs the
