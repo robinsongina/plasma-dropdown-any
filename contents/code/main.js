@@ -302,19 +302,29 @@
         hideTokens[trackingKey] = (hideTokens[trackingKey] || 0) + 1;
     }
 
-    function scheduleMinimize(trackingKey, win, delayMs) {
+    function scheduleMinimize(trackingKey, win, delayMs, startOpacity) {
         cancelPendingMinimize(trackingKey);
         var token = hideTokens[trackingKey];
         var start = Date.now();
+        var from = (typeof startOpacity === "number" && startOpacity > 0) ? startOpacity : 1.0;
         function tick() {
-            if (hideTokens[trackingKey] !== token) return; // shown again
+            if (hideTokens[trackingKey] !== token) {
+                // Shown again while fading: give the opacity back.
+                try {
+                    win.opacity = from;
+                } catch (e) {
+                    void e;
+                }
+                return;
+            }
             if (hiddenWindows[trackingKey] === undefined) return; // untracked
             var elapsed = Date.now() - start;
             if (elapsed >= delayMs) {
                 try {
+                    win.opacity = 0;
                     win.minimized = true;
                     dbg(
-                        "hidden → minimized after " +
+                        "hidden → opacity 0 + minimized after " +
                             elapsed +
                             " ms (" +
                             delayMs +
@@ -324,6 +334,12 @@
                     void e;
                 }
                 return;
+            }
+            // Step the fade with the elapsed fraction so it tracks real time.
+            try {
+                win.opacity = from * (1 - elapsed / delayMs);
+            } catch (e) {
+                void e;
             }
             try {
                 callDBus(
@@ -338,6 +354,7 @@
             } catch (e) {
                 void e;
                 try {
+                    win.opacity = 0;
                     win.minimized = true;
                 } catch (e2) {
                     void e2;
@@ -406,7 +423,12 @@
         };
 
         // Let the slide-out play, then minimize (see scheduleMinimize).
-        scheduleMinimize(trackingKey, win, MINIMIZE_DELAY_MS);
+        scheduleMinimize(
+            trackingKey,
+            win,
+            MINIMIZE_DELAY_MS,
+            (slot.opacity || 100) / 100.0,
+        );
 
         dbg(
             "auto/shortcut hide → " +
