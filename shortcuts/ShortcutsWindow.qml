@@ -39,67 +39,99 @@ Kirigami.ApplicationWindow {
         { key: "global", title: "Global shortcuts" }
     ]
 
-    function entriesFor(sectionKey) {
-        return entries.filter(function (entry) {
-            return entry.section === sectionKey
-        })
+    // Flat list for the ListView: a heading entry per non-empty section,
+    // followed by that section's label + shortcut rows.
+    readonly property var rows: {
+        var out = []
+        for (var s = 0; s < sections.length; s++) {
+            var section = sections[s]
+            var items = entries.filter(function (entry) {
+                return entry.section === section.key
+            })
+            if (items.length === 0)
+                continue
+            out.push({ header: section.title })
+            for (var i = 0; i < items.length; i++)
+                out.push({ label: items[i].label, shortcut: items[i].shortcut })
+        }
+        return out
     }
 
-    pageStack.initialPage: Kirigami.ScrollablePage {
+    pageStack.initialPage: Kirigami.Page {
+        id: page
         title: "Dropdown Any — Shortcuts"
 
-        ColumnLayout {
-            spacing: Kirigami.Units.largeSpacing
+        footer: QQC.ToolBar {
+            RowLayout {
+                anchors.fill: parent
 
-            Repeater {
-                model: root.sections
+                Item { Layout.fillWidth: true }
 
-                delegate: Kirigami.Card {
-                    id: card
-                    Layout.fillWidth: true
-                    visible: sectionRows.count > 0
+                QQC.Button {
+                    text: "Close"
+                    icon.name: "window-close"
+                    onClicked: root.close()
+                }
+            }
+        }
 
-                    readonly property var sectionEntries: root.entriesFor(modelData.key)
+        ListView {
+            anchors.fill: parent
+            clip: true
+            spacing: Kirigami.Units.smallSpacing
+            model: root.rows
 
-                    header: Kirigami.Heading {
-                        level: 3
-                        padding: Kirigami.Units.smallSpacing
-                        text: modelData.title
-                    }
+            delegate: Item {
+                id: row
+                width: ListView.view.width
+                implicitHeight: isHeader
+                    ? heading.implicitHeight
+                    : Math.max(label.implicitHeight, keyBadge.implicitHeight)
 
-                    contentItem: ColumnLayout {
-                        spacing: Kirigami.Units.smallSpacing
+                readonly property bool isHeader: modelData.header !== undefined
 
-                        Repeater {
-                            id: sectionRows
-                            model: card.sectionEntries
+                Kirigami.Heading {
+                    id: heading
+                    visible: row.isHeader
+                    level: 3
+                    topPadding: Kirigami.Units.smallSpacing
+                    text: row.isHeader ? modelData.header : ""
+                }
 
-                            delegate: RowLayout {
-                                spacing: Kirigami.Units.smallSpacing
+                Kirigami.Separator {
+                    visible: row.isHeader
+                    anchors.bottom: parent.bottom
+                    width: parent.width
+                }
 
-                                QQC.Label {
-                                    text: modelData.label
-                                    Layout.fillWidth: true
-                                    elide: Text.ElideRight
-                                }
+                QQC.Label {
+                    id: label
+                    visible: !row.isHeader
+                    anchors.left: parent.left
+                    anchors.right: keyBadge.left
+                    anchors.rightMargin: Kirigami.Units.smallSpacing
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: row.isHeader ? "" : modelData.label
+                    elide: Text.ElideRight
+                }
 
-                                Rectangle {
-                                    Layout.preferredWidth: keyLabel.implicitWidth + Kirigami.Units.largeSpacing * 2
-                                    Layout.preferredHeight: keyLabel.implicitHeight + Kirigami.Units.smallSpacing * 2
-                                    radius: Kirigami.Units.smallSpacing * 0.75
-                                    color: Kirigami.Theme.alternateBackgroundColor
-                                    border.width: 1
-                                    border.color: Kirigami.Theme.disabledTextColor
+                Rectangle {
+                    id: keyBadge
+                    visible: !row.isHeader
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: keyLabel.implicitWidth + Kirigami.Units.largeSpacing * 2
+                    height: keyLabel.implicitHeight + Kirigami.Units.smallSpacing * 2
+                    radius: Kirigami.Units.smallSpacing * 0.75
+                    color: Kirigami.Theme.alternateBackgroundColor
+                    border.width: 1
+                    border.color: Kirigami.Theme.disabledTextColor
 
-                                    QQC.Label {
-                                        id: keyLabel
-                                        anchors.centerIn: parent
-                                        text: modelData.shortcut
-                                        textFormat: Text.PlainText
-                                    }
-                                }
-                            }
-                        }
+                    QQC.Label {
+                        id: keyLabel
+                        anchors.centerIn: parent
+                        text: row.isHeader ? "" : modelData.shortcut
+                        textFormat: Text.PlainText
                     }
                 }
             }
