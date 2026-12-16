@@ -49,16 +49,17 @@ cd plasma-dropdown-any
 bash install.sh
 ```
 
-`install.sh` installs the KWin script, the Plasma widget, and the slide effect via `kpackagetool6`, enables the ones it installs in `kwinrc`, and reloads KWin — no logout required for the script itself.
+`install.sh` installs the KWin script, the Plasma widget, the slide effect via `kpackagetool6`, and the shortcuts cheat-sheet window (its D-Bus activation entry included), enables the ones it installs in `kwinrc`, and reloads KWin — no logout required for the script itself.
 
 To install/upgrade only some of them, pass their names:
 
 ```bash
 bash install.sh effect           # only the slide effect
 bash install.sh script plasmoid  # script + widget, skip the effect
+bash install.sh shortcuts        # only the shortcuts cheat-sheet window
 ```
 
-With no arguments it installs all three (`script`, `plasmoid`, `effect`), same as before.
+With no arguments it installs all four (`script`, `plasmoid`, `effect`, `shortcuts`), same as before.
 
 Then open the settings window:
 
@@ -131,7 +132,7 @@ There's also a **Repeat last activated** shortcut (default `Meta+Shift+R`) that 
 
 There's also **Release active temp slot** (default `Meta+Shift+X`) — see [Temporary slots](#temporary-slots) above.
 
-**List slots/tiles + shortcuts** (default `Meta+Shift+S`) shows an OSD cheat sheet of every configured slot and tile pair with its shortcut, plus all the global shortcuts below — a quick reference without opening the widget.
+**List slots/tiles + shortcuts** (default `Meta+Shift+S`) opens a separate QML cheat-sheet window listing every configured slot and tile pair with its shortcut, plus all the global shortcuts below — a quick reference without opening the widget.
 
 All seven of these are configurable from the widget's **Global shortcuts** section, alongside the per-slot ones.
 

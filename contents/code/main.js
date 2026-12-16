@@ -1766,8 +1766,10 @@
 
     // ── Shortcuts cheat sheet ─────────────────────────────────────────────────
     //
-    // OSD listing every configured slot/tile with its shortcut, plus the
-    // fixed global shortcuts — a quick reference without opening the widget.
+    // Separate QML window listing every configured slot/tile with its
+    // shortcut, plus the fixed global shortcuts — a quick reference without
+    // opening the widget. This script only builds the text and hands it to
+    // the window over D-Bus (see the callDBus at the end of the function).
     function listConfiguredShortcuts() {
         var lines = [];
 
@@ -1811,12 +1813,14 @@
         lines.push("Dock focused right → " + dockRightSc);
         lines.push("Release all docked → " + dockReleaseSc);
 
+        // The window is a separate process (shortcuts/launcher.py, activated
+        // through the org.kde.dropdownany.shortcuts D-Bus name) because a KWin
+        // script cannot spawn processes; the text travels as the Show() arg.
         callDBus(
-            "org.kde.plasmashell",
-            "/org/kde/osdService",
-            "org.kde.osdService",
-            "showText",
-            "preferences-desktop-keyboard-shortcuts",
+            "org.kde.dropdownany.shortcuts",
+            "/org/kde/dropdownany/Shortcuts",
+            "org.kde.dropdownany.Shortcuts",
+            "Show",
             lines.join("\n"),
         );
     }

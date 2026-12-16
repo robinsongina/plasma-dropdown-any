@@ -6,23 +6,27 @@ SCRIPT_ID="plasma-dropdown-any"
 EFFECT_ID="plasma-dropdown-any-slide"
 PLASMOID_ID="org.kde.plasma.dropdownany"
 PLASMOID_HELPER="$HOME/.local/share/plasma/plasmoids/${PLASMOID_ID}/contents/code/config-helper.sh"
+SHORTCUTS_DIR="$HOME/.local/share/plasma-dropdown-any/shortcuts"
+SHORTCUTS_SERVICE="$HOME/.local/share/dbus-1/services/org.kde.dropdownany.shortcuts.service"
 
 usage() {
     cat >&2 <<'EOF'
 Usage: install.sh [component...]
 
 Installs/upgrades the given components only. With no arguments, installs
-all three (previous default behavior, unchanged).
+all four (previous default behavior, unchanged).
 
 Components:
   script      KWin script — the dropdown toggle logic
   plasmoid    Plasma widget — settings UI
   effect      KWin slide effect — animated show/hide
+  shortcuts   QML cheat-sheet window for the shortcuts shortcut
 
 Examples:
-  install.sh                  # everything (default)
-  install.sh effect           # only the effect
-  install.sh script plasmoid  # script + plasmoid, skip the effect
+  install.sh                      # everything (default)
+  install.sh effect               # only the effect
+  install.sh script plasmoid      # script + plasmoid, skip the effect
+  install.sh script shortcuts     # shortcut logic + cheat-sheet window
 EOF
     exit 1
 }
@@ -30,17 +34,20 @@ EOF
 do_script=false
 do_plasmoid=false
 do_effect=false
+do_shortcuts=false
 
 if [[ $# -eq 0 ]]; then
     do_script=true
     do_plasmoid=true
     do_effect=true
+    do_shortcuts=true
 else
     for arg in "$@"; do
         case "$arg" in
             script)      do_script=true ;;
             plasmoid)    do_plasmoid=true ;;
             effect)      do_effect=true ;;
+            shortcuts)   do_shortcuts=true ;;
             -h|--help)   usage ;;
             *)
                 echo "ERROR: unknown component '$arg'" >&2
@@ -101,6 +108,33 @@ if $do_effect; then
     else
         echo "  Already installed — upgrading."
         kpackagetool6 --type KWin/Effect --upgrade "$SCRIPT_DIR/effect"
+    fi
+fi
+
+if $do_shortcuts; then
+    echo ""
+    echo "→ Installing shortcuts cheat-sheet window"
+
+    mkdir -p "$SHORTCUTS_DIR" "$(dirname "$SHORTCUTS_SERVICE")"
+    cp "$SCRIPT_DIR/shortcuts/ShortcutsWindow.qml" \
+       "$SCRIPT_DIR/shortcuts/launcher.py" "$SHORTCUTS_DIR/"
+    chmod +x "$SHORTCUTS_DIR/launcher.py"
+
+    # D-Bus activation entry: the KWin script's cheat-sheet shortcut calls the
+    # org.kde.dropdownany.shortcuts name, and the session bus starts
+    # launcher.py (a KWin script cannot spawn processes itself).
+    cat > "$SHORTCUTS_SERVICE" <<EOF
+[D-BUS Service]
+Name=org.kde.dropdownany.shortcuts
+Exec=$SHORTCUTS_DIR/launcher.py
+EOF
+    echo "  Installed to $SHORTCUTS_DIR"
+    echo "  D-Bus service written to $SHORTCUTS_SERVICE."
+
+    # dbus-daemon caches the activation files it read at startup; reload it so
+    # the shortcut works right away instead of after the next login.
+    if qdbus6 org.freedesktop.DBus / org.freedesktop.DBus.ReloadConfig 2>/dev/null; then
+        echo "  Session bus reloaded (D-Bus activation active)."
     fi
 fi
 
