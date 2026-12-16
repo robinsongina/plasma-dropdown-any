@@ -10,10 +10,14 @@
 # activation file that install.sh writes, and delivers the queued Show(...)
 # call once this process owns the name.
 #
-# The entries are built only by the KWin script; this helper just hands the
-# JSON string to ShortcutsWindow.qml. Closing the window ends the process; the
-# next shortcut press activates a fresh one.
+# The entries are built only by the KWin script; this helper hands the JSON
+# string to ShortcutsWindow.qml and exposes ShortcutStore so edits made in the
+# window are written back to kwinrc and the KWin script is reloaded. Closing
+# the window ends the process; the next shortcut press activates a fresh one.
+import json
 import os
+import shutil
+import subprocess
 import sys
 
 from PyQt6.QtCore import QObject, QUrl, pyqtSlot
@@ -24,15 +28,63 @@ from PyQt6.QtQml import QQmlApplicationEngine
 BUS_NAME = "org.kde.dropdownany.shortcuts"
 OBJECT_PATH = "/org/kde/dropdownany/Shortcuts"
 INTERFACE = "org.kde.dropdownany.Shortcuts"
+KWIN_GROUP = "Script-plasma-dropdown-any"
+DBUS_COMMANDS = ("qdbus6", "qdbus-qt6", "qdbus")
+
+
+class ShortcutStore(QObject):
+    """Writes edited shortcuts back to kwinrc and reloads the KWin script.
+
+    Same keys and kwinrc group as the plasmoid (config-helper.sh); the reload
+    is the same `org.kde.KWin /KWin reconfigure` that config-helper.sh's
+    reload-script subcommand runs, so the script re-registers the shortcuts.
+    """
+
+    @pyqtSlot(str, result=bool)
+    def save(self, changes_json):
+        try:
+            changes = json.loads(changes_json)
+        except (TypeError, ValueError):
+            return False
+        if not isinstance(changes, dict):
+            return False
+
+        for key, sequence in changes.items():
+            if not isinstance(key, str) or not key.replace("_", "").isalnum():
+                return False
+            try:
+                result = subprocess.run(
+                    ["kwriteconfig6", "--file", "kwinrc", "--group", KWIN_GROUP,
+                     "--key", key, str(sequence)],
+                    capture_output=True, text=True, timeout=5,
+                )
+            except (OSError, subprocess.SubprocessError):
+                return False
+            if result.returncode != 0:
+                return False
+
+        for command in DBUS_COMMANDS:
+            if shutil.which(command) is None:
+                continue
+            try:
+                subprocess.run(
+                    [command, "org.kde.KWin", "/KWin", "reconfigure"],
+                    capture_output=True, text=True, timeout=10,
+                )
+            except (OSError, subprocess.SubprocessError):
+                continue
+            break
+        return True
 
 
 class ShortcutsService(QObject):
-    """D-Bus surface the KWin script calls: Show(text)."""
+    """D-Bus surface the KWin script calls: Show(entriesJson)."""
 
     def __init__(self):
         super().__init__()
         self._engine = None
         self._window = None
+        self._store = ShortcutStore()
 
     def _qml_path(self):
         return os.path.join(
@@ -43,6 +95,7 @@ class ShortcutsService(QObject):
     def Show(self, entries_json):
         if self._window is None:
             self._engine = QQmlApplicationEngine()
+            self._engine.rootContext().setContextProperty("shortcutStore", self._store)
             self._engine.load(QUrl.fromLocalFile(self._qml_path()))
             roots = self._engine.rootObjects()
             if not roots:

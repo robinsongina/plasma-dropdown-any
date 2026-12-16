@@ -1783,6 +1783,7 @@
                 section: "slots",
                 label: "Slot " + slot.idx + ": " + label,
                 shortcut: slot.shortcut,
+                key: "shortcut" + slot.idx,
             });
         });
 
@@ -1801,26 +1802,31 @@
                     " | " +
                     (tile.classRight || "—"),
                 shortcut: tile.shortcut,
+                key: "tileShortcut" + tile.idx,
             });
         });
 
+        // Third column is the kwinrc key the window writes back when the user
+        // edits the shortcut; an empty key means the shortcut is fixed in this
+        // script (list-windows) and the window shows it read-only.
         var globalEntries = [
-            ["List active windows", "Meta+Shift+W"],
-            ["Repeat last activated slot/tile", repeatLastSc],
-            ["Release active temp slot", releaseTempSc],
-            ["Increase height", resizeHeightIncSc],
-            ["Decrease height", resizeHeightDecSc],
-            ["Increase width", resizeWidthIncSc],
-            ["Decrease width", resizeWidthDecSc],
-            ["Dock focused window to left edge", dockLeftSc],
-            ["Dock focused window to right edge", dockRightSc],
-            ["Release all docked windows", dockReleaseSc],
+            ["List active windows", "Meta+Shift+W", ""],
+            ["Repeat last activated slot/tile", repeatLastSc, "repeatLastShortcut"],
+            ["Release active temp slot", releaseTempSc, "releaseTempSlotShortcut"],
+            ["Increase height", resizeHeightIncSc, "resizeHeightIncShortcut"],
+            ["Decrease height", resizeHeightDecSc, "resizeHeightDecShortcut"],
+            ["Increase width", resizeWidthIncSc, "resizeWidthIncShortcut"],
+            ["Decrease width", resizeWidthDecSc, "resizeWidthDecShortcut"],
+            ["Dock focused window to left edge", dockLeftSc, "dockLeftShortcut"],
+            ["Dock focused window to right edge", dockRightSc, "dockRightShortcut"],
+            ["Release all docked windows", dockReleaseSc, "dockReleaseAllShortcut"],
         ];
         globalEntries.forEach(function (entry) {
             entries.push({
                 section: "global",
                 label: entry[0],
                 shortcut: entry[1],
+                key: entry[2],
             });
         });
 
