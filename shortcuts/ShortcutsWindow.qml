@@ -81,57 +81,54 @@ Kirigami.ApplicationWindow {
             spacing: Kirigami.Units.smallSpacing
             model: root.rows
 
-            delegate: Item {
+            delegate: ColumnLayout {
                 id: row
-                width: ListView.view.width
-                implicitHeight: isHeader
-                    ? heading.implicitHeight
-                    : Math.max(label.implicitHeight, keyBadge.implicitHeight)
+
+                required property var modelData
 
                 readonly property bool isHeader: modelData.header !== undefined
 
+                width: ListView.view.width
+                spacing: Kirigami.Units.smallSpacing
+
                 Kirigami.Heading {
-                    id: heading
                     visible: row.isHeader
+                    Layout.fillWidth: true
                     level: 3
                     topPadding: Kirigami.Units.smallSpacing
-                    text: row.isHeader ? modelData.header : ""
+                    text: row.isHeader ? row.modelData.header : ""
                 }
 
                 Kirigami.Separator {
                     visible: row.isHeader
-                    anchors.bottom: parent.bottom
-                    width: parent.width
+                    Layout.fillWidth: true
                 }
 
-                QQC.Label {
-                    id: label
+                RowLayout {
                     visible: !row.isHeader
-                    anchors.left: parent.left
-                    anchors.right: keyBadge.left
-                    anchors.rightMargin: Kirigami.Units.smallSpacing
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: row.isHeader ? "" : modelData.label
-                    elide: Text.ElideRight
-                }
-
-                Rectangle {
-                    id: keyBadge
-                    visible: !row.isHeader
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: keyLabel.implicitWidth + Kirigami.Units.largeSpacing * 2
-                    height: keyLabel.implicitHeight + Kirigami.Units.smallSpacing * 2
-                    radius: Kirigami.Units.smallSpacing * 0.75
-                    color: Kirigami.Theme.alternateBackgroundColor
-                    border.width: 1
-                    border.color: Kirigami.Theme.disabledTextColor
+                    Layout.fillWidth: true
+                    spacing: Kirigami.Units.smallSpacing
 
                     QQC.Label {
-                        id: keyLabel
-                        anchors.centerIn: parent
-                        text: row.isHeader ? "" : modelData.shortcut
-                        textFormat: Text.PlainText
+                        Layout.fillWidth: true
+                        text: row.isHeader ? "" : row.modelData.label
+                        elide: Text.ElideRight
+                    }
+
+                    Rectangle {
+                        implicitWidth: keyLabel.implicitWidth + Kirigami.Units.largeSpacing * 2
+                        implicitHeight: keyLabel.implicitHeight + Kirigami.Units.smallSpacing * 2
+                        radius: Kirigami.Units.smallSpacing * 0.75
+                        color: Kirigami.Theme.alternateBackgroundColor
+                        border.width: 1
+                        border.color: Kirigami.Theme.disabledTextColor
+
+                        QQC.Label {
+                            id: keyLabel
+                            anchors.centerIn: parent
+                            text: row.isHeader ? "" : row.modelData.shortcut
+                            textFormat: Text.PlainText
+                        }
                     }
                 }
             }
