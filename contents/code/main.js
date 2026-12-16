@@ -1768,10 +1768,10 @@
     //
     // Separate QML window listing every configured slot/tile with its
     // shortcut, plus the fixed global shortcuts — a quick reference without
-    // opening the widget. This script only builds the text and hands it to
-    // the window over D-Bus (see the callDBus at the end of the function).
+    // opening the widget. This script only builds the entries and hands them
+    // to the window over D-Bus (see the callDBus at the end of the function).
     function listConfiguredShortcuts() {
-        var lines = [];
+        var entries = [];
 
         var slotIdxs = [];
         for (var key in slotConfig) slotIdxs.push(key);
@@ -1779,9 +1779,11 @@
         slotIdxs.forEach((key) => {
             var slot = slotConfig[key];
             var label = slot.temporary ? "(temporary)" : key;
-            lines.push(
-                "Slot " + slot.idx + ": " + label + " → " + slot.shortcut,
-            );
+            entries.push({
+                section: "slots",
+                label: "Slot " + slot.idx + ": " + label,
+                shortcut: slot.shortcut,
+            });
         });
 
         var tileIds = Object.keys(tileConfig).sort(
@@ -1789,39 +1791,49 @@
         );
         tileIds.forEach((id) => {
             var tile = tileConfig[id];
-            lines.push(
-                "Tile " +
+            entries.push({
+                section: "tiles",
+                label:
+                    "Tile " +
                     tile.idx +
                     ": " +
                     (tile.classLeft || "—") +
                     " | " +
-                    (tile.classRight || "—") +
-                    " → " +
-                    tile.shortcut,
-            );
+                    (tile.classRight || "—"),
+                shortcut: tile.shortcut,
+            });
         });
 
-        lines.push("—");
-        lines.push("List active windows → Meta+Shift+W");
-        lines.push("Repeat last activated → " + repeatLastSc);
-        lines.push("Release active temp slot → " + releaseTempSc);
-        lines.push("Increase height → " + resizeHeightIncSc);
-        lines.push("Decrease height → " + resizeHeightDecSc);
-        lines.push("Increase width → " + resizeWidthIncSc);
-        lines.push("Decrease width → " + resizeWidthDecSc);
-        lines.push("Dock focused left → " + dockLeftSc);
-        lines.push("Dock focused right → " + dockRightSc);
-        lines.push("Release all docked → " + dockReleaseSc);
+        var globalEntries = [
+            ["List active windows", "Meta+Shift+W"],
+            ["Repeat last activated slot/tile", repeatLastSc],
+            ["Release active temp slot", releaseTempSc],
+            ["Increase height", resizeHeightIncSc],
+            ["Decrease height", resizeHeightDecSc],
+            ["Increase width", resizeWidthIncSc],
+            ["Decrease width", resizeWidthDecSc],
+            ["Dock focused window to left edge", dockLeftSc],
+            ["Dock focused window to right edge", dockRightSc],
+            ["Release all docked windows", dockReleaseSc],
+        ];
+        globalEntries.forEach(function (entry) {
+            entries.push({
+                section: "global",
+                label: entry[0],
+                shortcut: entry[1],
+            });
+        });
 
         // The window is a separate process (shortcuts/launcher.py, activated
         // through the org.kde.dropdownany.shortcuts D-Bus name) because a KWin
-        // script cannot spawn processes; the text travels as the Show() arg.
+        // script cannot spawn processes; the JSON entries travel as the
+        // Show() argument.
         callDBus(
             "org.kde.dropdownany.shortcuts",
             "/org/kde/dropdownany/Shortcuts",
             "org.kde.dropdownany.Shortcuts",
             "Show",
-            lines.join("\n"),
+            JSON.stringify(entries),
         );
     }
 
