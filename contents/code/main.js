@@ -1851,6 +1851,19 @@
         listConfiguredShortcuts,
     );
 
+    // KGlobalAccel keeps the actions registered by earlier script runs (e.g. a
+    // slot removed from the config) in its live registry — and writes them
+    // back to kglobalshortcutsrc — unless the component drops the ones no
+    // longer registered. KWin does not do that on script reload, so ask
+    // KGlobalAccel to clean up now that every current shortcut is registered
+    // above; anything left over from a deleted slot/tile disappears.
+    callDBus(
+        "org.kde.kglobalaccel",
+        "/component/kwin",
+        "org.kde.kglobalaccel.Component",
+        "cleanUp",
+    );
+
     console.log(
         "[DropdownAny] loaded — " +
             registered +
