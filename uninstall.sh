@@ -90,6 +90,13 @@ kpackagetool6 --type Plasma/Applet --remove "$PLASMOID_ID" 2>/dev/null && echo "
 echo "→ Removing KWin effect package…"
 kpackagetool6 --type KWin/Effect --remove "$EFFECT_ID" 2>/dev/null && echo "  Done." || echo "  Not installed."
 
+# ── Remove the shortcuts cheat-sheet window and its D-Bus activation entry ──
+echo "→ Removing shortcuts cheat-sheet window…"
+rm -f "$HOME/.local/share/dbus-1/services/org.kde.dropdownany.shortcuts.service"
+rm -rf "$HOME/.local/share/plasma-dropdown-any/shortcuts"
+rmdir "$HOME/.local/share/plasma-dropdown-any" 2>/dev/null || true
+echo "  Done."
+
 # ── Disable in kwinrc and reload KWin ────────────────────────────────────────
 # Harmless either way with --keep-config: install.sh re-enables whatever
 # components you pass it right after.

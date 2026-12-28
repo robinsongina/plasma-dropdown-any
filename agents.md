@@ -41,6 +41,9 @@ plasma-dropdown-any/
 │   ├── kcm_dropdown_any.cpp   # load(), save(), slots(), setSlot(), addSlot()
 │   ├── kcm_resources.qrc
 │   └── ui/main.qml            # SlotRow delegate, syncSlots(), pushSlot()
+├── shortcuts/
+│   ├── ShortcutsWindow.qml     # cheat-sheet window (Meta+Shift+S)
+│   └── launcher.py             # PyQt6 QML host, D-Bus activated (Show(text))
 ├── install.sh                 # cmake build + kpackagetool6 + KWin reload
 ├── uninstall.sh
 ├── README.md
@@ -61,7 +64,7 @@ These are non-obvious platform limitations. Violating them produces silent failu
 | `registerShortcut` = KGlobalAccel | All shortcuts appear in System Settings → Shortcuts. There is no "private" shortcut mechanism. |
 | `workspace.windowList()` | Use this (Plasma 6). Fall back to `workspace.clientList()` for older builds. |
 | Signal disconnect requires named functions | Anonymous lambdas passed to `connect()` cannot be reliably disconnected. Always store a named reference. |
-| `writeConfig` is available | Writes to the script's KConfig group in kwinrc. Complement to `readConfig`. Both are confirmed working in KWin 6. |
+| `writeConfig` is NOT available | Confirmed missing on KWin 6.8 (`typeof writeConfig === "undefined"`); only `readConfig` exists. A KWin script cannot persist values — it can only `callDBus` them out. |
 | `callDBus` with callback | The optional trailing callback argument IS supported. Use it for error detection. |
 
 ---

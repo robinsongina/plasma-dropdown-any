@@ -6,23 +6,29 @@ SCRIPT_ID="plasma-dropdown-any"
 EFFECT_ID="plasma-dropdown-any-slide"
 PLASMOID_ID="org.kde.plasma.dropdownany"
 PLASMOID_HELPER="$HOME/.local/share/plasma/plasmoids/${PLASMOID_ID}/contents/code/config-helper.sh"
+SHORTCUTS_DIR="$HOME/.local/share/plasma-dropdown-any/shortcuts"
+SHORTCUTS_SERVICE="$HOME/.local/share/dbus-1/services/org.kde.dropdownany.shortcuts.service"
 
 usage() {
     cat >&2 <<'EOF'
 Usage: install.sh [component...]
 
 Installs/upgrades the given components only. With no arguments, installs
-all three (previous default behavior, unchanged).
+all four (previous default behavior, unchanged).
 
 Components:
-  script      KWin script — the dropdown toggle logic
+  script      KWin script — the dropdown toggle logic (also installs the
+              shortcuts window its cheat-sheet shortcut calls)
   plasmoid    Plasma widget — settings UI
   effect      KWin slide effect — animated show/hide
+  shortcuts   QML cheat-sheet window for the shortcuts shortcut (needs
+              python3 with PyQt6: QtCore, QtDBus, QtGui, QtQml)
 
 Examples:
-  install.sh                  # everything (default)
-  install.sh effect           # only the effect
-  install.sh script plasmoid  # script + plasmoid, skip the effect
+  install.sh                      # everything (default)
+  install.sh effect               # only the effect
+  install.sh script plasmoid      # script + plasmoid, skip the effect
+  install.sh script shortcuts     # shortcut logic + cheat-sheet window
 EOF
     exit 1
 }
@@ -30,17 +36,20 @@ EOF
 do_script=false
 do_plasmoid=false
 do_effect=false
+do_shortcuts=false
 
 if [[ $# -eq 0 ]]; then
     do_script=true
     do_plasmoid=true
     do_effect=true
+    do_shortcuts=true
 else
     for arg in "$@"; do
         case "$arg" in
             script)      do_script=true ;;
             plasmoid)    do_plasmoid=true ;;
             effect)      do_effect=true ;;
+            shortcuts)   do_shortcuts=true ;;
             -h|--help)   usage ;;
             *)
                 echo "ERROR: unknown component '$arg'" >&2
@@ -102,6 +111,51 @@ if $do_effect; then
         echo "  Already installed — upgrading."
         kpackagetool6 --type KWin/Effect --upgrade "$SCRIPT_DIR/effect"
     fi
+fi
+
+# The KWin script's cheat-sheet shortcut calls this D-Bus service, so it is
+# installed whenever the script is installed too — `install.sh script` must
+# not leave the shortcut without a service to activate.
+# Installs/upgrades the shortcuts cheat-sheet window. Skipped with a warning
+# when PyQt6 is missing: the KWin script does not need it, so the rest of the
+# install must still succeed.
+install_shortcuts_window() {
+    echo ""
+    echo "→ Installing shortcuts cheat-sheet window"
+
+    # The launcher hosts the QML window with PyQt6; without these imports the
+    # D-Bus activation would die before showing anything.
+    if ! python3 -c "from PyQt6 import QtCore, QtDBus, QtGui, QtQml" >/dev/null 2>&1; then
+        echo "WARNING: shortcuts window skipped — it needs python3 with PyQt6 (QtCore, QtDBus, QtGui, QtQml)." >&2
+        echo "         Install python-pyqt6 (or your distro's equivalent), then run: bash install.sh shortcuts" >&2
+        return 0
+    fi
+
+    mkdir -p "$SHORTCUTS_DIR" "$(dirname "$SHORTCUTS_SERVICE")"
+    cp "$SCRIPT_DIR/shortcuts/ShortcutsWindow.qml" \
+       "$SCRIPT_DIR/shortcuts/launcher.py" "$SHORTCUTS_DIR/"
+    chmod +x "$SHORTCUTS_DIR/launcher.py"
+
+    # D-Bus activation entry: the KWin script's cheat-sheet shortcut calls the
+    # org.kde.dropdownany.shortcuts name, and the session bus starts
+    # launcher.py (a KWin script cannot spawn processes itself).
+    cat > "$SHORTCUTS_SERVICE" <<EOF
+[D-BUS Service]
+Name=org.kde.dropdownany.shortcuts
+Exec="$SHORTCUTS_DIR/launcher.py"
+EOF
+    echo "  Installed to $SHORTCUTS_DIR"
+    echo "  D-Bus service written to $SHORTCUTS_SERVICE."
+
+    # dbus-daemon caches the activation files it read at startup; reload it so
+    # the shortcut works right away instead of after the next login.
+    if qdbus6 org.freedesktop.DBus / org.freedesktop.DBus.ReloadConfig 2>/dev/null; then
+        echo "  Session bus reloaded (D-Bus activation active)."
+    fi
+}
+
+if $do_shortcuts || $do_script; then
+    install_shortcuts_window
 fi
 
 if $do_script; then

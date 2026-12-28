@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Shortcuts window for Dropdown Any.
+//
+// Opened by the "List configured slots/tiles and global shortcuts" shortcut
+// (default Meta+Shift+S). The entries are built by the KWin script
+// (contents/code/main.js, listConfiguredShortcuts) and delivered over D-Bus to
+// launcher.py, which sets entriesJson below — the window renders label + key
+// rows like the plasmoid's config editor. Rows whose entry carries a kwinrc
+// `key` are editable with KQuickControls.KeySequenceItem; Apply writes the
+// changed keys and reloads the KWin script through launcher.py's
+// shortcutStore. Entries with an empty key (list-windows) stay read-only.
+import QtQuick
+import QtQuick.Controls as QQC
+import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
+import org.kde.kquickcontrols as KQuickControls
+
+Kirigami.ApplicationWindow {
+    id: root
+    title: "Dropdown Any — Shortcuts"
+    width: Kirigami.Units.gridUnit * 28
+    height: Kirigami.Units.gridUnit * 32
+    minimumWidth: Kirigami.Units.gridUnit * 20
+    minimumHeight: Kirigami.Units.gridUnit * 16
+
+    // JSON array of { section, label, shortcut, key } — filled by launcher.py
+    // on every Show(entriesJson) D-Bus call. Empty `key` = read-only entry.
+    property string entriesJson: "[]"
+
+    // Unsaved edits, kwinrc key -> key sequence; also what the rows display
+    // until the next Show() refreshes the entries.
+    property var overrides: ({})
+    property bool dirty: false
+
+    onEntriesJsonChanged: {
+        overrides = ({})
+        dirty = false
+    }
+
+    readonly property var entries: {
+        try {
+            var parsed = JSON.parse(entriesJson)
+            return Array.isArray(parsed) ? parsed : []
+        } catch (e) {
+            return []
+        }
+    }
+
+    readonly property var sections: [
+        { key: "slots", title: "Slots" },
+        { key: "tiles", title: "Tile pairs" },
+        { key: "global", title: "Global shortcuts" }
+    ]
+
+    // Flat list for the ListView: a heading entry per non-empty section,
+    // followed by that section's label + shortcut rows.
+    readonly property var rows: {
+        var out = []
+        for (var s = 0; s < sections.length; s++) {
+            var section = sections[s]
+            var items = entries.filter(function (entry) {
+                return entry.section === section.key
+            })
+            if (items.length === 0)
+                continue
+            out.push({ header: section.title })
+            for (var i = 0; i < items.length; i++)
+                out.push({
+                    label: items[i].label,
+                    shortcut: items[i].shortcut,
+                    key: items[i].key || ""
+                })
+        }
+        return out
+    }
+
+    function displaySequence(entry) {
+        var edited = overrides[entry.key]
+        return edited !== undefined ? edited : entry.shortcut
+    }
+
+    function setShortcut(entry, sequence) {
+        var next = {}
+        for (var k in overrides)
+            next[k] = overrides[k]
+        next[entry.key] = sequence
+        overrides = next
+        dirty = true
+    }
+
+    function applyChanges() {
+        if (!dirty)
+            return
+        if (shortcutStore.save(JSON.stringify(overrides)))
+            dirty = false
+    }
+
+    pageStack.initialPage: Kirigami.Page {
+        id: page
+        title: "Dropdown Any — Shortcuts"
+
+        footer: QQC.ToolBar {
+            RowLayout {
+                anchors.fill: parent
+
+                Item { Layout.fillWidth: true }
+
+                QQC.Button {
+                    text: "Apply"
+                    icon.name: "dialog-ok-apply"
+                    enabled: root.dirty
+                    onClicked: root.applyChanges()
+                }
+
+                QQC.Button {
+                    text: "Close"
+                    icon.name: "window-close"
+                    onClicked: root.close()
+                }
+            }
+        }
+
+        ListView {
+            anchors.fill: parent
+            clip: true
+            spacing: Kirigami.Units.smallSpacing
+            model: root.rows
+
+            delegate: ColumnLayout {
+                id: row
+
+                required property var modelData
+
+                readonly property bool isHeader: modelData.header !== undefined
+                readonly property bool editable: !isHeader && modelData.key !== ""
+
+                width: ListView.view.width
+                spacing: Kirigami.Units.smallSpacing
+
+                Kirigami.Heading {
+                    visible: row.isHeader
+                    Layout.fillWidth: true
+                    level: 3
+                    topPadding: Kirigami.Units.smallSpacing
+                    text: row.isHeader ? row.modelData.header : ""
+                }
+
+                Kirigami.Separator {
+                    visible: row.isHeader
+                    Layout.fillWidth: true
+                }
+
+                RowLayout {
+                    visible: !row.isHeader
+                    Layout.fillWidth: true
+                    spacing: Kirigami.Units.smallSpacing
+
+                    QQC.Label {
+                        Layout.fillWidth: true
+                        text: row.isHeader ? "" : row.modelData.label
+                        elide: Text.ElideRight
+                    }
+
+                    Rectangle {
+                        visible: !row.editable
+                        implicitWidth: keyLabel.implicitWidth + Kirigami.Units.largeSpacing * 2
+                        implicitHeight: keyLabel.implicitHeight + Kirigami.Units.smallSpacing * 2
+                        radius: Kirigami.Units.smallSpacing * 0.75
+                        color: Kirigami.Theme.alternateBackgroundColor
+                        border.width: 1
+                        border.color: Kirigami.Theme.disabledTextColor
+
+                        QQC.Label {
+                            id: keyLabel
+                            anchors.centerIn: parent
+                            text: row.isHeader ? "" : row.modelData.shortcut
+                            textFormat: Text.PlainText
+                        }
+                    }
+
+                    KQuickControls.KeySequenceItem {
+                        visible: row.editable
+                        Layout.preferredWidth: 130
+                        keySequence: row.editable ? root.displaySequence(row.modelData) : ""
+                        checkForConflictsAgainst: 2  // ShortcutTypes.GlobalShortcuts
+                        onKeySequenceModified: root.setShortcut(row.modelData, keySequence.toString())
+                    }
+                }
+            }
+        }
+    }
+}
