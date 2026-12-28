@@ -17,10 +17,12 @@ Installs/upgrades the given components only. With no arguments, installs
 all four (previous default behavior, unchanged).
 
 Components:
-  script      KWin script — the dropdown toggle logic
+  script      KWin script — the dropdown toggle logic (also installs the
+              shortcuts window its cheat-sheet shortcut calls)
   plasmoid    Plasma widget — settings UI
   effect      KWin slide effect — animated show/hide
-  shortcuts   QML cheat-sheet window for the shortcuts shortcut
+  shortcuts   QML cheat-sheet window for the shortcuts shortcut (needs
+              python3 with PyQt6: QtCore, QtDBus, QtGui, QtQml)
 
 Examples:
   install.sh                      # everything (default)
@@ -111,9 +113,20 @@ if $do_effect; then
     fi
 fi
 
-if $do_shortcuts; then
+# The KWin script's cheat-sheet shortcut calls this D-Bus service, so it is
+# installed whenever the script is installed too — `install.sh script` must
+# not leave the shortcut without a service to activate.
+if $do_shortcuts || $do_script; then
     echo ""
     echo "→ Installing shortcuts cheat-sheet window"
+
+    # The launcher hosts the QML window with PyQt6; without these imports the
+    # D-Bus activation would die before showing anything.
+    if ! python3 -c "from PyQt6 import QtCore, QtDBus, QtGui, QtQml" >/dev/null 2>&1; then
+        echo "ERROR: the shortcuts window needs python3 with PyQt6 (QtCore, QtDBus, QtGui, QtQml)." >&2
+        echo "       Install python-pyqt6 (or your distro's equivalent) and rerun install.sh." >&2
+        exit 1
+    fi
 
     mkdir -p "$SHORTCUTS_DIR" "$(dirname "$SHORTCUTS_SERVICE")"
     cp "$SCRIPT_DIR/shortcuts/ShortcutsWindow.qml" \
@@ -126,7 +139,7 @@ if $do_shortcuts; then
     cat > "$SHORTCUTS_SERVICE" <<EOF
 [D-BUS Service]
 Name=org.kde.dropdownany.shortcuts
-Exec=$SHORTCUTS_DIR/launcher.py
+Exec="$SHORTCUTS_DIR/launcher.py"
 EOF
     echo "  Installed to $SHORTCUTS_DIR"
     echo "  D-Bus service written to $SHORTCUTS_SERVICE."

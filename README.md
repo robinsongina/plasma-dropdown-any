@@ -19,6 +19,7 @@ No build step, no compiler, no `-dev`/`-devel` packages. The KWin script is plai
 | **qdbus6** (or `qdbus-qt6` / `qdbus`) | Required — used to reload KWin and to drive the widget's window-list detection. `install.sh`/`config-helper.sh` probe all three names, so any one is enough |
 | **kreadconfig6** / **kwriteconfig6** | Required — the widget reads/writes `kwinrc` through these instead of a compiled config backend |
 | **python3** | Required — used internally by `config-helper.sh` for JSON (de)serialization between the widget and `kwinrc` |
+| **python3 + PyQt6** (`QtCore`, `QtDBus`, `QtGui`, `QtQml`) | Required for the shortcuts cheat-sheet window — `shortcuts/launcher.py` hosts the QML window with PyQt6; `install.sh` checks the imports before installing it |
 | **kscreen-doctor** | Optional — used to list screen names in the widget; without it, only "At cursor screen" is offered |
 
 ### Optional
@@ -58,6 +59,8 @@ bash install.sh effect           # only the slide effect
 bash install.sh script plasmoid  # script + widget, skip the effect
 bash install.sh shortcuts        # only the shortcuts cheat-sheet window
 ```
+
+Installing `script` also installs the shortcuts cheat-sheet window (its `.service` activation entry included), because the script's `List slots/tiles + shortcuts` shortcut calls it.
 
 With no arguments it installs all four (`script`, `plasmoid`, `effect`, `shortcuts`), same as before.
 

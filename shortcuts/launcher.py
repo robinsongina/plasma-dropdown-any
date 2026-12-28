@@ -49,9 +49,13 @@ class ShortcutStore(QObject):
         if not isinstance(changes, dict):
             return False
 
-        for key, sequence in changes.items():
+        # Validate every key before writing any, so a bad entry cannot leave a
+        # partially applied set of shortcuts behind.
+        for key in changes:
             if not isinstance(key, str) or not key.replace("_", "").isalnum():
                 return False
+
+        for key, sequence in changes.items():
             try:
                 result = subprocess.run(
                     ["kwriteconfig6", "--file", "kwinrc", "--group", KWIN_GROUP,
@@ -63,18 +67,20 @@ class ShortcutStore(QObject):
             if result.returncode != 0:
                 return False
 
+        # Report failure when the script could not be reloaded, so the window
+        # keeps its dirty state instead of pretending Apply took effect.
         for command in DBUS_COMMANDS:
             if shutil.which(command) is None:
                 continue
             try:
-                subprocess.run(
+                reload = subprocess.run(
                     [command, "org.kde.KWin", "/KWin", "reconfigure"],
                     capture_output=True, text=True, timeout=10,
                 )
             except (OSError, subprocess.SubprocessError):
                 continue
-            break
-        return True
+            return reload.returncode == 0
+        return False
 
 
 class ShortcutsService(QObject):
