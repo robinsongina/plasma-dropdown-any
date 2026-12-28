@@ -116,16 +116,19 @@ fi
 # The KWin script's cheat-sheet shortcut calls this D-Bus service, so it is
 # installed whenever the script is installed too — `install.sh script` must
 # not leave the shortcut without a service to activate.
-if $do_shortcuts || $do_script; then
+# Installs/upgrades the shortcuts cheat-sheet window. Skipped with a warning
+# when PyQt6 is missing: the KWin script does not need it, so the rest of the
+# install must still succeed.
+install_shortcuts_window() {
     echo ""
     echo "→ Installing shortcuts cheat-sheet window"
 
     # The launcher hosts the QML window with PyQt6; without these imports the
     # D-Bus activation would die before showing anything.
     if ! python3 -c "from PyQt6 import QtCore, QtDBus, QtGui, QtQml" >/dev/null 2>&1; then
-        echo "ERROR: the shortcuts window needs python3 with PyQt6 (QtCore, QtDBus, QtGui, QtQml)." >&2
-        echo "       Install python-pyqt6 (or your distro's equivalent) and rerun install.sh." >&2
-        exit 1
+        echo "WARNING: shortcuts window skipped — it needs python3 with PyQt6 (QtCore, QtDBus, QtGui, QtQml)." >&2
+        echo "         Install python-pyqt6 (or your distro's equivalent), then run: bash install.sh shortcuts" >&2
+        return 0
     fi
 
     mkdir -p "$SHORTCUTS_DIR" "$(dirname "$SHORTCUTS_SERVICE")"
@@ -149,6 +152,10 @@ EOF
     if qdbus6 org.freedesktop.DBus / org.freedesktop.DBus.ReloadConfig 2>/dev/null; then
         echo "  Session bus reloaded (D-Bus activation active)."
     fi
+}
+
+if $do_shortcuts || $do_script; then
+    install_shortcuts_window
 fi
 
 if $do_script; then
