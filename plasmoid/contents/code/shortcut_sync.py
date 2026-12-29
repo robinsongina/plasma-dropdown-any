@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Applies Dropdown Any shortcut changes to the running KGlobalAccel daemon.
+#
+# Writing kwinrc/kglobalshortcutsrc alone is not enough: kglobalacceld keeps
+# the bindings it loaded at startup in memory, and KWin's registerShortcut()
+# registers with autoloading, so a changed shortcut string never reaches the
+# live registry until the daemon restarts (next login). This helper talks to
+# org.kde.kglobalaccel over D-Bus (through gdbus) to
+#   * clear any other action currently holding the requested key sequence
+#     (the same "reassign" semantic as the Shortcuts KCM), and
+#   * set our action's key sequence with the NoAutoloading flag.
+#
+# Used by config-helper.sh save and by shortcuts/launcher.py (window Apply).
+import ast
+import re
+import shutil
+import subprocess
+
+NO_AUTOLOADING = 4
+
+MODIFIER_BITS = {
+    "shift": 0x02000000,
+    "ctrl": 0x04000000,
+    "control": 0x04000000,
+    "alt": 0x08000000,
+    "meta": 0x10000000,
+    "super": 0x10000000,
+    "logo": 0x10000000,
+}
+
+NAMED_KEYS = {
+    "space": 0x20,
+    "tab": 0x01000001,
+    "backtab": 0x01000002,
+    "backspace": 0x01000003,
+    "return": 0x01000004,
+    "enter": 0x01000004,
+    "insert": 0x01000006,
+    "ins": 0x01000006,
+    "delete": 0x01000007,
+    "del": 0x01000007,
+    "pause": 0x01000008,
+    "print": 0x01000009,
+    "sysreq": 0x0100000A,
+    "help": 0x0100000B,
+    "menu": 0x0100000C,
+    "escape": 0x01000000,
+    "esc": 0x01000000,
+    "home": 0x01000010,
+    "end": 0x01000011,
+    "left": 0x01000012,
+    "up": 0x01000013,
+    "right": 0x01000014,
+    "down": 0x01000015,
+    "pageup": 0x01000016,
+    "pgup": 0x01000016,
+    "pagedown": 0x01000017,
+    "pgdown": 0x01000017,
+    "capslock": 0x01000024,
+    "numlock": 0x01000025,
+    "scrolllock": 0x01000026,
+}
+
+OUR_PREFIXES = ("DropdownAny-", "DropdownTile-", "DropdownDock")
+
+
+def _parse_sequence(seq):
+    """One QKeySequence element ('Ctrl+F9') -> Qt combined key int."""
+    text = seq.strip()
+    if not text:
+        return 0
+    # A bare '+' is a key, not a separator.
+    parts = []
+    buf = ""
+    for ch in text:
+        if ch == "+" and buf:
+            parts.append(buf)
+            buf = ""
+        else:
+            buf += ch
+    if buf:
+        parts.append(buf)
+
+    modifiers = 0
+    key = 0
+    for part in parts:
+        low = part.lower()
+        if low in MODIFIER_BITS:
+            modifiers |= MODIFIER_BITS[low]
+            continue
+        if re.fullmatch(r"f([1-9]|[12][0-9]|3[0-5])", low):
+            key = 0x01000030 + int(low[1:]) - 1
+        elif low in NAMED_KEYS:
+            key = NAMED_KEYS[low]
+        elif len(part) == 1:
+            key = ord(part.upper())
+        else:
+            # Unknown key name; leave unchanged (0) so the caller can skip it.
+            return 0
+    if key == 0:
+        return 0
+    return modifiers | key
+
+
+def parse_shortcut(text):
+    """'Meta+Shift+F12' (or 'Ctrl+K, Ctrl+C') -> list of combined key ints."""
+    keys = []
+    for seq in str(text or "").split(","):
+        combined = _parse_sequence(seq)
+        if combined:
+            keys.append(combined)
+    return keys
+
+
+def _gvariant_str(value):
+    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def _gdbus(method, *args):
+    if shutil.which("gdbus") is None:
+        return None
+    cmd = [
+        "gdbus", "call", "--session",
+        "--dest", "org.kde.kglobalaccel",
+        "--object-path", "/kglobalaccel",
+        "--method", "org.kde.KGlobalAccel." + method,
+    ] + list(args)
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip()
+
+
+def _parse_gvariant(text):
+    if not text:
+        return None
+    cleaned = re.sub(r"@[A-Za-z0-9()]+ ", "", text)
+    try:
+        return ast.literal_eval(cleaned)
+    except (SyntaxError, ValueError):
+        return None
+
+
+def _owners_of_key(key):
+    parsed = _parse_gvariant(
+        _gdbus("globalShortcutsByKey", "([%d],)" % key, "(0,)")
+    )
+    if not parsed or not isinstance(parsed, (list, tuple)) or not parsed:
+        return []
+    records = parsed[0]
+    if not isinstance(records, (list, tuple)):
+        return []
+    return [r for r in records if isinstance(r, (list, tuple)) and len(r) >= 7]
+
+
+def _set_shortcut(component, action, component_friendly, friendly, keys):
+    action_id = "[%s]" % ", ".join(
+        _gvariant_str(s) for s in (component, action, component_friendly, friendly)
+    )
+    key_list = "[%s]" % ", ".join(str(k) for k in keys)
+    return _gdbus(
+        "setShortcut", action_id, key_list, "uint32 %d" % NO_AUTOLOADING
+    )
+
+
+def apply_shortcut(action, description, shortcut, component="kwin",
+                   component_friendly="KWin"):
+    """Push one action's shortcut to the live KGlobalAccel registry.
+
+    Clears any other action holding the same key (reassign), then sets our
+    action with NoAutoloading so the daemon stops using its cached value.
+    Returns True when the daemon accepted our keys (or they were empty).
+    """
+    keys = parse_shortcut(shortcut)
+    for key in keys:
+        for owner in _owners_of_key(key):
+            owner_action, owner_friendly, owner_component, owner_comp_friendly = (
+                str(owner[0]), str(owner[1]), str(owner[2]), str(owner[3]))
+            if owner_component == component and owner_action == action:
+                continue
+            # Never clear another action of this same plugin here; slot/tile
+            # duplicates are validated separately and stale actions are removed
+            # by the KWin script on load.
+            if owner_component == component and owner_action.startswith(OUR_PREFIXES):
+                continue
+            _set_shortcut(
+                owner_component, owner_action, owner_comp_friendly, owner_friendly, []
+            )
+    out = _set_shortcut(component, action, component_friendly, description, keys)
+    if out is None:
+        return False
+    if not keys:
+        return True
+    parsed = _parse_gvariant(out)
+    return bool(
+        isinstance(parsed, (list, tuple)) and parsed and parsed[0]
+    )
+
+
+def apply_shortcuts(entries):
+    """entries: iterable of (action, description, shortcut)."""
+    ok = True
+    for action, description, shortcut in entries:
+        if not apply_shortcut(action, description, shortcut):
+            ok = False
+    return ok

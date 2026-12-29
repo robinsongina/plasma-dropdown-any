@@ -20,6 +20,7 @@ No build step, no compiler, no `-dev`/`-devel` packages. The KWin script is plai
 | **kreadconfig6** / **kwriteconfig6** | Required — the widget reads/writes `kwinrc` through these instead of a compiled config backend |
 | **python3** | Required — used internally by `config-helper.sh` for JSON (de)serialization between the widget and `kwinrc` |
 | **python3 + PyQt6** (`QtCore`, `QtDBus`, `QtGui`, `QtQml`) | Required for the shortcuts cheat-sheet window — `shortcuts/launcher.py` hosts the QML window with PyQt6; `install.sh` checks the imports before installing it |
+| **gdbus** (glib2) | Required to push shortcut edits into the running KGlobalAccel daemon — writing `kglobalshortcutsrc` alone is ignored until the next login (see `plasmoid/contents/code/shortcut_sync.py`) |
 | **kscreen-doctor** | Optional — used to list screen names in the widget; without it, only "At cursor screen" is offered |
 
 ### Optional

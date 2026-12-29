@@ -322,6 +322,8 @@ cmd_save() {
   printf '%s' "$json_input" >"$json_file"
 
   local kwin_group="$KWIN_GROUP"
+  local script_dir=""
+  script_dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 
   python3 <<PYEOF || {
 import json, subprocess
@@ -332,12 +334,16 @@ def kwrite(*args):
 STYLE_NAMES = ["Smooth", "Elastic", "Bounce", "Back", "Linear", "Flip3D"]
 
 kwin_group = "${kwin_group}"
+script_dir = "${script_dir}"
 
 with open("${json_file}") as f:
     data = json.load(f)
 
 slots      = data.get("slots", [])
 debug_mode = data.get("debugMode", False)
+# (action, description, shortcut) pairs pushed to KGlobalAccel after the
+# config files are written, so the running daemon leaves its cached bindings.
+sync_entries = []
 count      = len(slots)
 
 # Write slotCount and debugMode
@@ -395,6 +401,7 @@ for key, (object_name, default_sc, description) in global_shortcuts.items():
     kwrite("--file", "kwinrc", "--group", kwin_group, "--key", key, sc)
     kwrite("--file", "kglobalshortcutsrc", "--group", "kwin",
            "--key", object_name, f"{sc},none,{description}")
+    sync_entries.append((object_name, description, sc))
 
 # ── Temp slot fallback animation ────────────────────────────────────────────
 # Kept here (window script's own group) as the source of truth for this
@@ -454,10 +461,15 @@ for i, slot in enumerate(slots, 1):
         kwrite("--file", "kglobalshortcutsrc", "--group", "kwin",
                "--key", f"DropdownAny-Temp{n}",
                f"{sc},none,Dropdown temp slot {n} (binds to focused app)")
+    if is_temp:
+        sync_entries.append((f"DropdownAny-Temp{n}",
+                             f"Dropdown temp slot {n} (binds to focused app)", sc))
     if not is_temp and cls and sc:
         kwrite("--file", "kglobalshortcutsrc", "--group", "kwin",
                "--key", f"DropdownAny-{cls}",
                f"{sc},none,Dropdown toggle: {cls}")
+    if not is_temp and cls:
+        sync_entries.append((f"DropdownAny-{cls}", f"Dropdown toggle: {cls}", sc))
 
 # Delete stale entries beyond the current slot count (mirrors C++ cleanup to 20)
 for i in range(count + 1, 21):
@@ -517,6 +529,9 @@ for i, tile in enumerate(tiles, 1):
         kwrite("--file", "kglobalshortcutsrc", "--group", "kwin",
                "--key", f"DropdownTile-{n}",
                f"{sc},none,Dropdown tile: {cls_l or '—'} | {cls_r or '—'}")
+    if cls_l or cls_r:
+        sync_entries.append((f"DropdownTile-{n}",
+                             f"Dropdown tile: {cls_l or '—'} | {cls_r or '—'}", sc))
 
 # Delete stale tile entries beyond the current tile count
 for i in range(tile_count + 1, 21):
@@ -559,6 +574,17 @@ encoded = ",".join(f"{cls}:{style}:{duration}"
                     for cls, (style, duration) in sorted(managed_classes.items()))
 kwrite("--file", "kwinrc", "--group", "Effect-plasma-dropdown-any-slide",
        "--key", "ManagedClasses", encoded)
+
+# Push the new bindings into the running KGlobalAccel daemon; writing the
+# config files alone leaves the daemon using its startup cache, so changed
+# or reassigned shortcuts did not take effect until the next login.
+import sys as _sys
+_sys.path.insert(0, script_dir)
+try:
+    import shortcut_sync
+    shortcut_sync.apply_shortcuts(sync_entries)
+except Exception as _e:
+    print(f"shortcut sync failed: {_e}", file=_sys.stderr)
 PYEOF
     rm -f "${json_file}"
     echo "ERROR: failed to write configuration" >&2
