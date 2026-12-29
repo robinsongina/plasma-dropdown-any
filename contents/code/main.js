@@ -1857,12 +1857,7 @@
     // longer registered. KWin does not do that on script reload, so ask
     // KGlobalAccel to clean up now that every current shortcut is registered
     // above; anything left over from a deleted slot/tile disappears.
-    callDBus(
-        "org.kde.kglobalaccel",
-        "/component/kwin",
-        "org.kde.kglobalaccel.Component",
-        "cleanUp",
-    );
+    callDBus("org.kde.KWin", "/KWin", "org.kde.KWin", "supportInformation", () => callDBus("org.kde.kglobalaccel", "/component/kwin", "org.kde.kglobalaccel.Component", "cleanUp"));
 
     console.log(
         "[DropdownAny] loaded — " +
