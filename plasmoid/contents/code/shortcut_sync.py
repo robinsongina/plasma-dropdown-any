@@ -234,6 +234,21 @@ def apply_shortcut(action, description, shortcut, component="kwin",
         print("shortcut_sync: cannot parse %r for %s; left unchanged"
               % (shortcut, action), file=sys.stderr)
         return False
+
+    # Assign our binding FIRST and require the daemon to confirm it; only then
+    # clear the conflicting owners. If this call times out or fails, no other
+    # action has been touched (clearing first could lose the old owner's valid
+    # shortcut while the requested one is never installed).
+    out = _set_shortcut(component, action, component_friendly, description, keys)
+    if out is None:
+        return False
+    if keys:
+        parsed = _parse_gvariant(out)
+        if not (isinstance(parsed, (list, tuple)) and parsed and parsed[0]):
+            return False
+
+    # Reassign: clear the other actions that still hold the same keys, now
+    # that our own binding is committed in the daemon.
     for key in keys:
         for owner in _owners_of_key(key):
             owner_component = owner["component"]
@@ -252,15 +267,7 @@ def apply_shortcut(action, description, shortcut, component="kwin",
                 friendly=owner["friendly"],
                 keys=[],
             )
-    out = _set_shortcut(component, action, component_friendly, description, keys)
-    if out is None:
-        return False
-    if not keys:
-        return True
-    parsed = _parse_gvariant(out)
-    return bool(
-        isinstance(parsed, (list, tuple)) and parsed and parsed[0]
-    )
+    return True
 
 
 def apply_shortcuts(entries):
