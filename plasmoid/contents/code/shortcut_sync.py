@@ -17,6 +17,7 @@ import ast
 import re
 import shutil
 import subprocess
+import sys
 
 NO_AUTOLOADING = 4
 
@@ -28,6 +29,7 @@ MODIFIER_BITS = {
     "meta": 0x10000000,
     "super": 0x10000000,
     "logo": 0x10000000,
+    "num": 0x20000000,
 }
 
 NAMED_KEYS = {
@@ -36,7 +38,7 @@ NAMED_KEYS = {
     "backtab": 0x01000002,
     "backspace": 0x01000003,
     "return": 0x01000004,
-    "enter": 0x01000004,
+    "enter": 0x01000005,
     "insert": 0x01000006,
     "ins": 0x01000006,
     "delete": 0x01000007,
@@ -61,16 +63,27 @@ NAMED_KEYS = {
     "capslock": 0x01000024,
     "numlock": 0x01000025,
     "scrolllock": 0x01000026,
+    "volume up": 0x01000072,
+    "volume down": 0x01000070,
+    "volume mute": 0x01000071,
+    "media play": 0x01000080,
+    "media stop": 0x01000081,
+    "media previous": 0x01000082,
+    "media next": 0x01000083,
+    "media record": 0x01000084,
+    "media pause": 0x01000085,
 }
 
 OUR_PREFIXES = ("DropdownAny-", "DropdownTile-", "DropdownDock")
 
 
 def _parse_sequence(seq):
-    """One QKeySequence element ('Ctrl+F9') -> Qt combined key int."""
+    """One QKeySequence element ('Ctrl+F9') -> Qt combined key int, or None
+    when a token is not understood (callers must not clear a live binding on
+    an unparseable shortcut)."""
     text = seq.strip()
     if not text:
-        return 0
+        return None
     # A bare '+' is a key, not a separator.
     parts = []
     buf = ""
@@ -97,20 +110,29 @@ def _parse_sequence(seq):
         elif len(part) == 1:
             key = ord(part.upper())
         else:
-            # Unknown key name; leave unchanged (0) so the caller can skip it.
-            return 0
+            # Unknown key name: refuse instead of guessing (an empty result
+            # would clear the daemon's live binding for a valid shortcut).
+            return None
     if key == 0:
-        return 0
+        return None
     return modifiers | key
 
 
 def parse_shortcut(text):
-    """'Meta+Shift+F12' (or 'Ctrl+K, Ctrl+C') -> list of combined key ints."""
+    """'Meta+Shift+F12' (or 'Ctrl+K, Ctrl+C') -> list of combined key ints, or
+    None when any sequence cannot be parsed. An empty/blank string is []
+    (a deliberately unassigned shortcut)."""
+    raw = str(text or "").strip()
+    if not raw:
+        return []
     keys = []
-    for seq in str(text or "").split(","):
+    for seq in raw.split(","):
+        if not seq.strip():
+            continue
         combined = _parse_sequence(seq)
-        if combined:
-            keys.append(combined)
+        if combined is None:
+            return None
+        keys.append(combined)
     return keys
 
 
@@ -147,6 +169,13 @@ def _parse_gvariant(text):
 
 
 def _owners_of_key(key):
+    """Actions currently holding `key`, as records from globalShortcutsByKey.
+
+    Each KGlobalShortcutInfo record has the D-Bus layout (ssssssaiai):
+      [0] actionUnique, [1] actionFriendly, [2] componentUnique,
+      [3] componentFriendly, [4] contextUnique, [5] contextFriendly,
+      [6] activeKeys, [7] defaultKeys.
+    """
     parsed = _parse_gvariant(
         _gdbus("globalShortcutsByKey", "([%d],)" % key, "(0,)")
     )
@@ -155,7 +184,14 @@ def _owners_of_key(key):
     records = parsed[0]
     if not isinstance(records, (list, tuple)):
         return []
-    return [r for r in records if isinstance(r, (list, tuple)) and len(r) >= 7]
+    owners = []
+    for record in records:
+        if not isinstance(record, (list, tuple)) or len(record) < 8:
+            continue
+        if not isinstance(record[6], (list, tuple)):
+            continue
+        owners.append(record)
+    return owners
 
 
 def _set_shortcut(component, action, component_friendly, friendly, keys):
@@ -177,6 +213,12 @@ def apply_shortcut(action, description, shortcut, component="kwin",
     Returns True when the daemon accepted our keys (or they were empty).
     """
     keys = parse_shortcut(shortcut)
+    if keys is None:
+        # Unparseable shortcut string: keep the daemon's current binding
+        # instead of clearing it with an empty key list.
+        print("shortcut_sync: cannot parse %r for %s; left unchanged"
+              % (shortcut, action), file=sys.stderr)
+        return False
     for key in keys:
         for owner in _owners_of_key(key):
             owner_action, owner_friendly, owner_component, owner_comp_friendly = (
