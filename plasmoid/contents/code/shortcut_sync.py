@@ -169,12 +169,18 @@ def _parse_gvariant(text):
 
 
 def _owners_of_key(key):
-    """Actions currently holding `key`, as records from globalShortcutsByKey.
+    """Actions currently holding `key`, as dicts from globalShortcutsByKey.
 
-    Each KGlobalShortcutInfo record has the D-Bus layout (ssssssaiai):
-      [0] actionUnique, [1] actionFriendly, [2] componentUnique,
-      [3] componentFriendly, [4] contextUnique, [5] contextFriendly,
-      [6] activeKeys, [7] defaultKeys.
+    KGlobalShortcutInfo's D-Bus tuple (ssssssaiai) has this field order:
+      [0] uniqueName          = action unique name
+      [1] friendlyName        = action friendly name
+      [2] componentUniqueName
+      [3] componentFriendlyName
+      [4] contextUniqueName   [5] contextFriendlyName
+      [6] keys (active)       [7] defaultKeys
+    Note this differs from the QStringList actionId used by setShortcut,
+    whose order is (componentUnique, actionUnique, componentFriendly,
+    actionFriendly); the fields are mapped by name below, never positionally.
     """
     parsed = _parse_gvariant(
         _gdbus("globalShortcutsByKey", "([%d],)" % key, "(0,)")
@@ -188,13 +194,22 @@ def _owners_of_key(key):
     for record in records:
         if not isinstance(record, (list, tuple)) or len(record) < 8:
             continue
-        if not isinstance(record[6], (list, tuple)):
+        active_keys = record[6]
+        if not isinstance(active_keys, (list, tuple)):
             continue
-        owners.append(record)
+        owners.append({
+            "action": str(record[0]),
+            "friendly": str(record[1]),
+            "component": str(record[2]),
+            "component_friendly": str(record[3]),
+            "active_keys": active_keys,
+        })
     return owners
 
 
 def _set_shortcut(component, action, component_friendly, friendly, keys):
+    # KGlobalAccel actionId order: componentUnique, actionUnique,
+    # componentFriendly, actionFriendly.
     action_id = "[%s]" % ", ".join(
         _gvariant_str(s) for s in (component, action, component_friendly, friendly)
     )
@@ -221,8 +236,8 @@ def apply_shortcut(action, description, shortcut, component="kwin",
         return False
     for key in keys:
         for owner in _owners_of_key(key):
-            owner_action, owner_friendly, owner_component, owner_comp_friendly = (
-                str(owner[0]), str(owner[1]), str(owner[2]), str(owner[3]))
+            owner_component = owner["component"]
+            owner_action = owner["action"]
             if owner_component == component and owner_action == action:
                 continue
             # Never clear another action of this same plugin here; slot/tile
@@ -231,7 +246,11 @@ def apply_shortcut(action, description, shortcut, component="kwin",
             if owner_component == component and owner_action.startswith(OUR_PREFIXES):
                 continue
             _set_shortcut(
-                owner_component, owner_action, owner_comp_friendly, owner_friendly, []
+                component=owner_component,
+                action=owner_action,
+                component_friendly=owner["component_friendly"],
+                friendly=owner["friendly"],
+                keys=[],
             )
     out = _set_shortcut(component, action, component_friendly, description, keys)
     if out is None:
