@@ -799,6 +799,17 @@
     }
 
     // ── Shortcut registration ─────────────────────────────────────────────────
+    // Every shortcut this script registers goes through registerOwnShortcut so
+    // the complete set of current action ids is known at the end of the load;
+    // KGlobalAccel actions left over from a removed slot/tile are then
+    // unregistered by id (never a component-wide cleanUp, which would drop
+    // other KWin scripts' actions that have not registered yet at startup).
+    var registeredIds = [];
+    function registerOwnShortcut(id, text, shortcut, callback) {
+        registerShortcut(id, text, shortcut, callback);
+        registeredIds.push(id);
+    }
+
     var registered = 0;
     var hasTempSlots = false;
     for (var i = 1; i <= 10; i++) {
@@ -843,7 +854,7 @@
             slotConfig[tempKey] = entry;
 
             ((tempKey, shortcut, idx) => {
-                registerShortcut(
+                registerOwnShortcut(
                     "DropdownAny-Temp" + idx,
                     "Dropdown temp slot " + idx + " (binds to focused app)",
                     shortcut,
@@ -875,7 +886,7 @@
         slotConfig[cls] = entry;
 
         ((windowClass, shortcut) => {
-            registerShortcut(
+            registerOwnShortcut(
                 "DropdownAny-" + windowClass,
                 "Dropdown toggle: " + windowClass,
                 shortcut,
@@ -966,7 +977,7 @@
         };
 
         ((id, shortcut, classLeft, classRight) => {
-            registerShortcut(
+            registerOwnShortcut(
                 "DropdownTile-" + id,
                 "Dropdown tile: " +
                     (classLeft || "—") +
@@ -1602,7 +1613,7 @@
         );
     }
 
-    registerShortcut(
+    registerOwnShortcut(
         "DropdownAny-ListWindows",
         "Dropdown Any: List active window classes",
         "Meta+Shift+W",
@@ -1629,7 +1640,7 @@
     var repeatLastSc =
         readConfig("repeatLastShortcut", "Meta+Shift+R").trim() ||
         "Meta+Shift+R";
-    registerShortcut(
+    registerOwnShortcut(
         "DropdownAny-ToggleLast",
         "Dropdown Any: Toggle last activated slot/tile",
         repeatLastSc,
@@ -1668,7 +1679,7 @@
     var releaseTempSc =
         readConfig("releaseTempSlotShortcut", "Meta+Shift+X").trim() ||
         "Meta+Shift+X";
-    registerShortcut(
+    registerOwnShortcut(
         "DropdownAny-ReleaseTempSlot",
         "Dropdown Any: Release active temp slot",
         releaseTempSc,
@@ -1690,7 +1701,7 @@
     var resizeWidthDecSc =
         readConfig("resizeWidthDecShortcut", "Alt+Shift+Left").trim() ||
         "Alt+Shift+Left";
-    registerShortcut(
+    registerOwnShortcut(
         "DropdownAny-ResizeHeightInc",
         "Dropdown: Increase height",
         resizeHeightIncSc,
@@ -1698,7 +1709,7 @@
             resizeActive(0, RESIZE_STEP);
         },
     );
-    registerShortcut(
+    registerOwnShortcut(
         "DropdownAny-ResizeHeightDec",
         "Dropdown: Decrease height",
         resizeHeightDecSc,
@@ -1706,7 +1717,7 @@
             resizeActive(0, -RESIZE_STEP);
         },
     );
-    registerShortcut(
+    registerOwnShortcut(
         "DropdownAny-ResizeWidthInc",
         "Dropdown: Increase width",
         resizeWidthIncSc,
@@ -1714,7 +1725,7 @@
             resizeActive(RESIZE_STEP, 0);
         },
     );
-    registerShortcut(
+    registerOwnShortcut(
         "DropdownAny-ResizeWidthDec",
         "Dropdown: Decrease width",
         resizeWidthDecSc,
@@ -1741,7 +1752,7 @@
         readConfig("dockReleaseAllShortcut", "Ctrl+Shift+H").trim() ||
         "Ctrl+Shift+H";
 
-    registerShortcut(
+    registerOwnShortcut(
         "DropdownDockLeft",
         "Dropdown Any: Dock focused window to left edge",
         dockLeftSc,
@@ -1749,7 +1760,7 @@
             dockWindow("left");
         },
     );
-    registerShortcut(
+    registerOwnShortcut(
         "DropdownDockRight",
         "Dropdown Any: Dock focused window to right edge",
         dockRightSc,
@@ -1757,7 +1768,7 @@
             dockWindow("right");
         },
     );
-    registerShortcut(
+    registerOwnShortcut(
         "DropdownDockReleaseAll",
         "Dropdown Any: Release all docked windows",
         dockReleaseSc,
@@ -1843,7 +1854,7 @@
         );
     }
 
-    registerShortcut(
+    registerOwnShortcut(
         "DropdownAny-ListShortcuts",
         "Dropdown Any: List configured slots/tiles and global shortcuts",
         readConfig("listShortcutsShortcut", "Meta+Shift+S").trim() ||
@@ -1853,11 +1864,35 @@
 
     // KGlobalAccel keeps the actions registered by earlier script runs (e.g. a
     // slot removed from the config) in its live registry — and writes them
-    // back to kglobalshortcutsrc — unless the component drops the ones no
-    // longer registered. KWin does not do that on script reload, so ask
-    // KGlobalAccel to clean up now that every current shortcut is registered
-    // above; anything left over from a deleted slot/tile disappears.
-    callDBus("org.kde.KWin", "/KWin", "org.kde.KWin", "supportInformation", () => callDBus("org.kde.kglobalaccel", "/component/kwin", "org.kde.kglobalaccel.Component", "cleanUp"));
+    // back to kglobalshortcutsrc — even though this run no longer registers
+    // them. Ask it for the kwin component's action names and unregister only
+    // the Dropdown* ones missing from registeredIds; KWin's own shortcuts and
+    // other scripts' actions are left untouched.
+    callDBus(
+        "org.kde.kglobalaccel",
+        "/component/kwin",
+        "org.kde.kglobalaccel.Component",
+        "shortcutNames",
+        function (names) {
+            if (!names) return;
+            for (var n = 0; n < names.length; n++) {
+                var actionId = String(names[n]);
+                var ours =
+                    actionId.indexOf("DropdownAny-") === 0 ||
+                    actionId.indexOf("DropdownTile-") === 0 ||
+                    actionId.indexOf("DropdownDock") === 0;
+                if (!ours || registeredIds.indexOf(actionId) !== -1) continue;
+                callDBus(
+                    "org.kde.kglobalaccel",
+                    "/kglobalaccel",
+                    "org.kde.KGlobalAccel",
+                    "unregister",
+                    "kwin",
+                    actionId,
+                );
+            }
+        },
+    );
 
     console.log(
         "[DropdownAny] loaded — " +
