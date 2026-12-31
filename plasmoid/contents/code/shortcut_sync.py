@@ -173,9 +173,11 @@ def _parse_gvariant(text):
         return None
 
 
-# key int -> list of owner dicts, built once per process from every component's
-# allShortcutInfos. Avoids the globalShortcutsByKey (ai)/(i) struct parameters
-# entirely: every call below takes no D-Bus arguments.
+# key int -> list of owner dicts, built from every component's
+# allShortcutInfos. The snapshot is built once per batch (and retried once when
+# a component disappears between allComponents and its per-component query),
+# then kept in sync locally after each setShortcut mutation instead of being
+# rebuilt after every binding.
 _owners_index = None
 _known_actions = None
 
@@ -187,75 +189,144 @@ def reset_owner_cache():
 
 
 def _build_owners_index():
-    raw = _gdbus("/kglobalaccel", "org.kde.KGlobalAccel", "allComponents")
-    if raw is None:
-        return None
-    parsed = _parse_gvariant(raw)
-    if not isinstance(parsed, (list, tuple)) or not parsed:
-        return None
-    components = parsed[0]
-    if not isinstance(components, (list, tuple)):
-        return None
-    index = {}
-    known_actions = set()
-    for component_path in components:
-        raw_infos = _gdbus(
-            str(component_path),
-            "org.kde.kglobalaccel.Component",
-            "allShortcutInfos",
-        )
-        if raw_infos is None:
+    """Build (key -> owners, known action ids) or return None on failure."""
+    for _attempt in range(2):
+        raw = _gdbus("/kglobalaccel", "org.kde.KGlobalAccel", "allComponents")
+        if raw is None:
+            continue
+        parsed = _parse_gvariant(raw)
+        if not isinstance(parsed, (list, tuple)) or not parsed:
             return None
-        infos = _parse_gvariant(raw_infos)
-        if not isinstance(infos, (list, tuple)) or not infos:
-            continue
-        records = infos[0]
-        if not isinstance(records, (list, tuple)):
-            continue
-        for record in records:
-            # KGlobalShortcutInfo tuple (ssssssaiai):
-            #   [0] uniqueName (action), [1] friendlyName,
-            #   [2] componentUniqueName, [3] componentFriendlyName,
-            #   [4] contextUniqueName, [5] contextFriendlyName,
-            #   [6] keys (active), [7] defaultKeys.
-            if not isinstance(record, (list, tuple)) or len(record) < 8:
+        components = parsed[0]
+        if not isinstance(components, (list, tuple)):
+            return None
+        index = {}
+        known_actions = set()
+        failed = False
+        for component_path in components:
+            raw_infos = _gdbus(
+                str(component_path),
+                "org.kde.kglobalaccel.Component",
+                "allShortcutInfos",
+            )
+            if raw_infos is None:
+                # Component registration can change between allComponents and
+                # this call; retry the whole snapshot once before giving up.
+                failed = True
+                break
+            infos = _parse_gvariant(raw_infos)
+            if not isinstance(infos, (list, tuple)) or not infos:
                 continue
-            active_keys = record[6]
-            if not isinstance(active_keys, (list, tuple)):
+            records = infos[0]
+            if not isinstance(records, (list, tuple)):
                 continue
-            owner = {
-                "action": str(record[0]),
-                "friendly": str(record[1]),
-                "component": str(record[2]),
-                "component_friendly": str(record[3]),
-                "active_keys": active_keys,
-            }
-            known_actions.add((owner["component"], owner["action"]))
-            for key in active_keys:
-                try:
-                    index.setdefault(int(key), []).append(owner)
-                except (TypeError, ValueError):
+            for record in records:
+                # KGlobalShortcutInfo tuple (ssssssaiai):
+                #   [0] uniqueName (action), [1] friendlyName,
+                #   [2] componentUniqueName, [3] componentFriendlyName,
+                #   [4] contextUniqueName, [5] contextFriendlyName,
+                #   [6] keys (active), [7] defaultKeys.
+                if not isinstance(record, (list, tuple)) or len(record) < 8:
                     continue
-    global _known_actions
-    _known_actions = known_actions
-    return index
+                active_keys = record[6]
+                if not isinstance(active_keys, (list, tuple)):
+                    continue
+                owner = {
+                    "action": str(record[0]),
+                    "friendly": str(record[1]),
+                    "component": str(record[2]),
+                    "component_friendly": str(record[3]),
+                    "active_keys": active_keys,
+                }
+                known_actions.add((owner["component"], owner["action"]))
+                for key in active_keys:
+                    try:
+                        index.setdefault(int(key), []).append(owner)
+                    except (TypeError, ValueError):
+                        continue
+        if failed:
+            continue
+        return index, known_actions
+    return None
+
+
+def _ensure_index():
+    """Populate the owner snapshot once; False when the query failed."""
+    global _owners_index, _known_actions
+    if _owners_index is not None and _known_actions is not None:
+        return True
+    built = _build_owners_index()
+    if built is None:
+        _owners_index = None
+        _known_actions = None
+        return False
+    _owners_index, _known_actions = built
+    return True
+
+
+def _returned_keys(out):
+    """Keys returned by KGlobalAccel.setShortcut, or None when unparseable."""
+    parsed = _parse_gvariant(out)
+    if not (isinstance(parsed, (list, tuple)) and parsed):
+        return None
+    raw_keys = parsed[0]
+    if not isinstance(raw_keys, (list, tuple)):
+        return None
+    keys = []
+    for key in raw_keys:
+        try:
+            keys.append(int(key))
+        except (TypeError, ValueError):
+            return None
+    return keys
+
+
+def _update_cached_action(component, action, component_friendly, friendly,
+                          active_keys):
+    """Apply one successful setShortcut result to the in-memory snapshot."""
+    global _owners_index, _known_actions
+    if _owners_index is None:
+        return
+    for key in list(_owners_index.keys()):
+        owners = _owners_index[key]
+        kept = [
+            owner for owner in owners
+            if not (owner["component"] == component
+                    and owner["action"] == action)
+        ]
+        if kept:
+            _owners_index[key] = kept
+        else:
+            del _owners_index[key]
+    if not active_keys:
+        return
+    owner = {
+        "action": action,
+        "friendly": friendly,
+        "component": component,
+        "component_friendly": component_friendly,
+        "active_keys": list(active_keys),
+    }
+    for key in active_keys:
+        try:
+            _owners_index.setdefault(int(key), []).append(owner)
+        except (TypeError, ValueError):
+            continue
+    if _known_actions is not None:
+        _known_actions.add((component, action))
 
 
 def _action_exists(component, action):
-    """Whether KGlobalAccel already knows this action (None if unknown)."""
-    if _known_actions is None:
-        if _build_owners_index() is None:
-            return None
-    return (component, action) in (_known_actions or set())
+    """Whether KGlobalAccel knows this action; None when the query failed."""
+    if not _ensure_index():
+        return None
+    return (component, action) in _known_actions
 
 
 def _owners_of_key(key):
     """Actions currently holding `key`, or None when the query failed."""
-    global _owners_index
-    if _owners_index is None:
-        _owners_index = _build_owners_index()
-        if _owners_index is None:
-            return None
+    if not _ensure_index():
+        return None
     return _owners_index.get(int(key), [])
 
 
@@ -270,9 +341,16 @@ def _set_shortcut(component, action, component_friendly, friendly, keys):
         "/kglobalaccel", "org.kde.KGlobalAccel", "setShortcut",
         action_id, key_list, "uint32 %d" % NO_AUTOLOADING,
     )
-    # The mutation may move keys between actions; a stale index would let a
-    # later entry in the same save clear a binding that was just assigned.
-    reset_owner_cache()
+    if out is not None:
+        returned = _returned_keys(out)
+        if returned is None:
+            # Cannot trust what the daemon applied; drop the snapshot so a
+            # later lookup does not clear keys based on stale ownership.
+            reset_owner_cache()
+        else:
+            _update_cached_action(
+                component, action, component_friendly, friendly, returned
+            )
     return out
 
 
@@ -288,6 +366,8 @@ def conflicts_for(shortcut, exclude_component=None, exclude_action=None):
         return None
     if not keys:
         return []
+    if not _ensure_index():
+        return None
     seen = set()
     conflicts = []
     for key in keys:
@@ -327,6 +407,12 @@ def apply_shortcut(action, description, shortcut, component="kwin",
         print("shortcut_sync: cannot parse %r for %s; left unchanged"
               % (shortcut, action), file=sys.stderr)
         return False
+    if keys and not _ensure_index():
+        # Build the owner snapshot BEFORE mutating anything so an index
+        # failure cannot leave live bindings half-applied.
+        print("shortcut_sync: cannot read KGlobalAccel owners for %s"
+              % action, file=sys.stderr)
+        return False
 
     # Assign our binding FIRST and require the daemon to confirm it; only then
     # clear the conflicting owners. If this call times out or fails, no other
@@ -336,8 +422,10 @@ def apply_shortcut(action, description, shortcut, component="kwin",
     if out is None:
         return False
     if keys:
-        parsed = _parse_gvariant(out)
-        if not (isinstance(parsed, (list, tuple)) and parsed and parsed[0]):
+        returned = _returned_keys(out)
+        if returned is None:
+            return False
+        if not returned:
             # An action KGlobalAccel does not know yet (e.g. a new slot class)
             # is registered by KWin's script reload from the saved config.
             # Keep going to the reassignment loop so a confirmed conflict is
@@ -347,15 +435,14 @@ def apply_shortcut(action, description, shortcut, component="kwin",
                 return False
 
     # Reassign: clear the other actions that still hold the same keys, now
-    # that our own binding is committed in the daemon.
-    ok = True
+    # that our own binding is committed in the daemon. The snapshot was
+    # updated incrementally by _set_shortcut, so no full rebuild is needed.
+    if _owners_index is None:
+        return False
     for key in keys:
-        owners = _owners_of_key(key)
-        if owners is None:
-            # Cannot verify/clear the current owners: report the failure
-            # instead of claiming the reassignment succeeded.
-            ok = False
-            continue
+        if _owners_index is None:
+            return False
+        owners = list(_owners_index.get(int(key), []))
         for owner in owners:
             owner_component = owner["component"]
             owner_action = owner["action"]
@@ -370,14 +457,27 @@ def apply_shortcut(action, description, shortcut, component="kwin",
                 friendly=owner["friendly"],
                 keys=[],
             ) is None:
-                ok = False
-    return ok
+                return False
+    return True
 
 
 def apply_shortcuts(entries):
-    """entries: iterable of (action, description, shortcut)."""
-    ok = True
+    """Validate and apply (action, description, shortcut) entries atomically."""
+    planned = []
+    need_index = False
     for action, description, shortcut in entries:
+        keys = parse_shortcut(shortcut)
+        if keys is None:
+            print("shortcut_sync: cannot parse %r for %s; left unchanged"
+                  % (shortcut, action), file=sys.stderr)
+            return False
+        planned.append((action, description, shortcut))
+        if keys:
+            need_index = True
+    if need_index and not _ensure_index():
+        print("shortcut_sync: cannot read KGlobalAccel owners", file=sys.stderr)
+        return False
+    for action, description, shortcut in planned:
         if not apply_shortcut(action, description, shortcut):
-            ok = False
-    return ok
+            return False
+    return True
