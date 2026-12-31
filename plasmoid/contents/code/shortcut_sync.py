@@ -19,6 +19,8 @@ import shutil
 import subprocess
 import sys
 
+# KGlobalAccel::NoAutoloading is 0x4 in the KF6 header; the daemon ignores
+# 0x1 and autoloads the cached binding instead of applying the requested keys.
 NO_AUTOLOADING = 4
 
 MODIFIER_BITS = {
@@ -175,11 +177,13 @@ def _parse_gvariant(text):
 # allShortcutInfos. Avoids the globalShortcutsByKey (ai)/(i) struct parameters
 # entirely: every call below takes no D-Bus arguments.
 _owners_index = None
+_known_actions = None
 
 
 def reset_owner_cache():
-    global _owners_index
+    global _owners_index, _known_actions
     _owners_index = None
+    _known_actions = None
 
 
 def _build_owners_index():
@@ -193,6 +197,7 @@ def _build_owners_index():
     if not isinstance(components, (list, tuple)):
         return None
     index = {}
+    known_actions = set()
     for component_path in components:
         raw_infos = _gdbus(
             str(component_path),
@@ -225,12 +230,23 @@ def _build_owners_index():
                 "component_friendly": str(record[3]),
                 "active_keys": active_keys,
             }
+            known_actions.add((owner["component"], owner["action"]))
             for key in active_keys:
                 try:
                     index.setdefault(int(key), []).append(owner)
                 except (TypeError, ValueError):
                     continue
+    global _known_actions
+    _known_actions = known_actions
     return index
+
+
+def _action_exists(component, action):
+    """Whether KGlobalAccel already knows this action (None if unknown)."""
+    if _known_actions is None:
+        if _build_owners_index() is None:
+            return None
+    return (component, action) in (_known_actions or set())
 
 
 def _owners_of_key(key):
@@ -318,6 +334,12 @@ def apply_shortcut(action, description, shortcut, component="kwin",
     if keys:
         parsed = _parse_gvariant(out)
         if not (isinstance(parsed, (list, tuple)) and parsed and parsed[0]):
+            # An action KGlobalAccel does not know yet (e.g. a new slot class)
+            # is registered by KWin's script reload from the saved config;
+            # there is no live binding to reassign until then. A known action
+            # returning no keys is a real rejection.
+            if _action_exists(component, action) is False:
+                return True
             return False
 
     # Reassign: clear the other actions that still hold the same keys, now

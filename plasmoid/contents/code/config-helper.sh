@@ -285,39 +285,11 @@ cmd_save() {
 
   local json_input="$1"
 
-  # ── Step 1: delete old shortcuts from kglobalshortcutsrc ──────────────────
-  local old_count=""
-  old_count=$(kreadconfig6 --file kwinrc \
-    --group "$KWIN_GROUP" --key slotCount 2>/dev/null || true)
-  [[ "$old_count" =~ ^[0-9]+$ ]] || old_count=10
+  # Old shortcut keys are cleaned up in the Python block AFTER live sync
+  # succeeds, so a failed sync never deletes persisted bindings (kwinrc and
+  # kglobalshortcutsrc stay untouched and the next save retries the delta).
 
-  local i old_cls
-  for i in $(seq 1 "$old_count"); do
-    old_cls=$(kreadconfig6 --file kwinrc \
-      --group "$KWIN_GROUP" --key "windowClass${i}" 2>/dev/null || true)
-    if [[ -n "$old_cls" ]]; then
-      kwriteconfig6 --file kglobalshortcutsrc --group kwin \
-        --key "DropdownAny-${old_cls}" --delete 2>/dev/null || true
-    fi
-    # Temp slots never persist a class, so their shortcut is keyed by index
-    # instead — delete unconditionally (harmless no-op if it wasn't temp).
-    kwriteconfig6 --file kglobalshortcutsrc --group kwin \
-      --key "DropdownAny-Temp${i}" --delete 2>/dev/null || true
-  done
-
-  # Tile shortcuts are keyed by pair index (not class — a pair has two
-  # classes), so just delete DropdownTile-{i} for every previously-known slot.
-  local old_tile_count=""
-  old_tile_count=$(kreadconfig6 --file kwinrc \
-    --group "$KWIN_GROUP" --key tileCount 2>/dev/null || true)
-  [[ "$old_tile_count" =~ ^[0-9]+$ ]] || old_tile_count=10
-
-  for i in $(seq 1 "$old_tile_count"); do
-    kwriteconfig6 --file kglobalshortcutsrc --group kwin \
-      --key "DropdownTile-${i}" --delete 2>/dev/null || true
-  done
-
-  # ── Step 2: write new config via Python (JSON parsing) ────────────────────
+  # ── Live sync + write new config via Python (JSON parsing) ────────────────
   local json_file=""
   json_file=$(mktemp /tmp/dropdown-save-XXXXXX.json)
   printf '%s' "$json_input" >"$json_file"
@@ -347,13 +319,6 @@ debug_mode = data.get("debugMode", False)
 sync_entries = []
 count      = len(slots)
 
-# Write slotCount and debugMode
-kwrite("--file", "kwinrc", "--group", kwin_group,
-       "--key", "slotCount", str(count))
-kwrite("--file", "kwinrc", "--group", kwin_group,
-       "--key", "debugMode", "--type", "bool",
-       "true" if debug_mode else "false")
-
 # ── Fixed global shortcuts (repeat-last + live resize) ─────────────────────
 # Objects names below (DropdownAny-ToggleLast, etc.) must match the first
 # argument of the matching registerShortcut() calls in contents/code/main.js.
@@ -370,9 +335,10 @@ global_shortcuts = {
     "dockReleaseAllShortcut":  ("DropdownDockReleaseAll", "Ctrl+Shift+H",      "Dropdown Any: Release all docked windows"),
 }
 
-# Snapshot the shortcut values already in kwinrc before they are rewritten,
-# so live sync only touches entries whose shortcut actually changed in this
-# save (an unrelated setting change must never steal another action's key).
+# Snapshot the values already in kwinrc before anything is written, so live
+# sync only touches bindings whose shortcut text OR action identity changed in
+# this save (an unrelated setting change must never steal another action's
+# key), and a failed sync leaves kwinrc untouched so the next save retries it.
 def kread(key, default=""):
     result = subprocess.run(
         ["kreadconfig6", "--file", "kwinrc", "--group", kwin_group, "--key", key],
@@ -385,6 +351,95 @@ def kread(key, default=""):
 old_globals = {k: kread(k, d) for k, (_, d, _) in global_shortcuts.items()}
 old_slots = {str(i): kread("shortcut" + str(i), "") for i in range(1, 21)}
 old_tiles = {str(i): kread("tileShortcut" + str(i), "") for i in range(1, 21)}
+old_slot_classes = {str(i): kread("windowClass" + str(i), "") for i in range(1, 21)}
+old_slot_temp = {
+    str(i): kread("temporary" + str(i), "false") == "true" for i in range(1, 21)
+}
+old_tile_classes = {
+    str(i): (kread("tileClassLeft" + str(i), ""),
+             kread("tileClassRight" + str(i), ""))
+    for i in range(1, 21)
+}
+
+# Plan every binding whose shortcut text or action identity changed in this
+# save (a slot renamed/class-changed or moved between temp and fixed forms
+# keeps its shortcut text but needs its new KGlobalAccel action registered).
+sync_entries = []
+for key, (object_name, default_sc, description) in global_shortcuts.items():
+    sc = data.get(key, "") or default_sc
+    if sc != old_globals.get(key, default_sc):
+        sync_entries.append((object_name, description, sc))
+for i, slot in enumerate(slots, 1):
+    n = str(i)
+    is_temp = bool(slot.get("temporary", False))
+    cls = "" if is_temp else slot.get("windowClass", "")
+    sc = slot.get("shortcut", "")
+    if not sc:
+        continue
+    old_sc = old_slots.get(n, "")
+    old_action = None
+    if old_sc:
+        if old_slot_temp.get(n):
+            old_action = f"DropdownAny-Temp{n}"
+        elif old_slot_classes.get(n):
+            old_action = f"DropdownAny-{old_slot_classes[n]}"
+    if is_temp:
+        action = f"DropdownAny-Temp{n}"
+        description = f"Dropdown temp slot {n} (binds to focused app)"
+    elif cls:
+        action = f"DropdownAny-{cls}"
+        description = f"Dropdown toggle: {cls}"
+    else:
+        continue
+    if action != old_action or sc != old_sc:
+        sync_entries.append((action, description, sc))
+for i, tile in enumerate(data.get("tiles", []), 1):
+    n = str(i)
+    cls_l = tile.get("classLeft", "")
+    cls_r = tile.get("classRight", "")
+    sc = tile.get("shortcut", "")
+    if not ((cls_l or cls_r) and sc):
+        continue
+    old_l, old_r = old_tile_classes.get(n, ("", ""))
+    old_sc = old_tiles.get(n, "")
+    if not (old_l or old_r) or not old_sc or sc != old_sc:
+        sync_entries.append((f"DropdownTile-{n}",
+                             f"Dropdown tile: {cls_l or '—'} | {cls_r or '—'}", sc))
+
+# Push the bindings into the running KGlobalAccel daemon BEFORE writing any
+# config file: writing files alone leaves the daemon on its cached values,
+# and if sync fails nothing was persisted, so retrying the same save
+# recomputes the same non-empty delta.
+import sys as _sys
+_sys.path.insert(0, script_dir)
+try:
+    import shortcut_sync
+    if not shortcut_sync.apply_shortcuts(sync_entries):
+        print("shortcut sync failed: KGlobalAccel did not accept every change",
+              file=_sys.stderr)
+        _sys.exit(2)
+except SystemExit:
+    raise
+except Exception as _e:
+    print(f"shortcut sync failed: {_e}", file=_sys.stderr)
+    _sys.exit(2)
+
+# Sync succeeded: write slotCount/debugMode and drop old shortcut keys.
+kwrite("--file", "kwinrc", "--group", kwin_group,
+       "--key", "slotCount", str(count))
+kwrite("--file", "kwinrc", "--group", kwin_group,
+       "--key", "debugMode", "--type", "bool",
+       "true" if debug_mode else "false")
+for i in range(1, 21):
+    n = str(i)
+    old_cls = old_slot_classes.get(n, "")
+    if old_cls:
+        kwrite("--file", "kglobalshortcutsrc", "--group", "kwin",
+               "--key", f"DropdownAny-{old_cls}", "--delete")
+    kwrite("--file", "kglobalshortcutsrc", "--group", "kwin",
+           "--key", f"DropdownAny-Temp{n}", "--delete")
+    kwrite("--file", "kglobalshortcutsrc", "--group", "kwin",
+           "--key", f"DropdownTile-{n}", "--delete")
 # The dock offset is not a shortcut — write it straight to kwinrc. Object
 # names above (DropdownDock*) must match registerShortcut first arguments.
 kwrite("--file", "kwinrc", "--group", kwin_group,
@@ -418,8 +473,6 @@ for key, (object_name, default_sc, description) in global_shortcuts.items():
     kwrite("--file", "kwinrc", "--group", kwin_group, "--key", key, sc)
     kwrite("--file", "kglobalshortcutsrc", "--group", "kwin",
            "--key", object_name, f"{sc},none,{description}")
-    if sc != old_globals.get(key, default_sc):
-        sync_entries.append((object_name, description, sc))
 
 # ── Temp slot fallback animation ────────────────────────────────────────────
 # Kept here (window script's own group) as the source of truth for this
@@ -479,15 +532,10 @@ for i, slot in enumerate(slots, 1):
         kwrite("--file", "kglobalshortcutsrc", "--group", "kwin",
                "--key", f"DropdownAny-Temp{n}",
                f"{sc},none,Dropdown temp slot {n} (binds to focused app)")
-    if is_temp and sc != old_slots.get(n, ""):
-        sync_entries.append((f"DropdownAny-Temp{n}",
-                             f"Dropdown temp slot {n} (binds to focused app)", sc))
     if not is_temp and cls and sc:
         kwrite("--file", "kglobalshortcutsrc", "--group", "kwin",
                "--key", f"DropdownAny-{cls}",
                f"{sc},none,Dropdown toggle: {cls}")
-    if not is_temp and cls and sc != old_slots.get(n, ""):
-        sync_entries.append((f"DropdownAny-{cls}", f"Dropdown toggle: {cls}", sc))
 
 # Delete stale entries beyond the current slot count (mirrors C++ cleanup to 20)
 for i in range(count + 1, 21):
@@ -547,9 +595,6 @@ for i, tile in enumerate(tiles, 1):
         kwrite("--file", "kglobalshortcutsrc", "--group", "kwin",
                "--key", f"DropdownTile-{n}",
                f"{sc},none,Dropdown tile: {cls_l or '—'} | {cls_r or '—'}")
-    if (cls_l or cls_r) and sc != old_tiles.get(n, ""):
-        sync_entries.append((f"DropdownTile-{n}",
-                             f"Dropdown tile: {cls_l or '—'} | {cls_r or '—'}", sc))
 
 # Delete stale tile entries beyond the current tile count
 for i in range(tile_count + 1, 21):
@@ -593,22 +638,6 @@ encoded = ",".join(f"{cls}:{style}:{duration}"
 kwrite("--file", "kwinrc", "--group", "Effect-plasma-dropdown-any-slide",
        "--key", "ManagedClasses", encoded)
 
-# Push the new bindings into the running KGlobalAccel daemon; writing the
-# config files alone leaves the daemon using its startup cache, so changed
-# or reassigned shortcuts did not take effect until the next login.
-import sys as _sys
-_sys.path.insert(0, script_dir)
-try:
-    import shortcut_sync
-    if not shortcut_sync.apply_shortcuts(sync_entries):
-        print("shortcut sync failed: KGlobalAccel did not accept every change",
-              file=_sys.stderr)
-        _sys.exit(2)
-except SystemExit:
-    raise
-except Exception as _e:
-    print(f"shortcut sync failed: {_e}", file=_sys.stderr)
-    _sys.exit(2)
 PYEOF
     rm -f "${json_file}"
     echo "ERROR: failed to write configuration or apply the shortcuts" >&2
