@@ -737,8 +737,8 @@ _list_windows_fallback_via_clipboard() {
   local tmp_js="/tmp/dropdown-winlist-fallback-$$.js"
 
   local prev_clipboard=""
-  prev_clipboard=$("$dbus_cmd" org.kde.klipper /klipper org.kde.klipper.klipper \
-    getClipboardContents 2>/dev/null || true)
+  prev_clipboard=$("$dbus_cmd" org.kde.klipper /klipper \
+    org.kde.klipper.klipper.getClipboardContents 2>/dev/null || true)
 
   cat >"$tmp_js" <<'JSEOF'
 (function() {
@@ -773,6 +773,8 @@ JSEOF
   if [[ -n "$script_id" && "$script_id" =~ ^[0-9]+$ ]]; then
     "$dbus_cmd" org.kde.KWin "/Scripting/Script${script_id}" \
       org.kde.kwin.Script.run >/dev/null 2>&1 || true
+    "$dbus_cmd" org.kde.KWin /Scripting \
+      org.kde.kwin.Scripting.start >/dev/null 2>&1 || true
     sleep 1.2
   fi
 
@@ -781,11 +783,11 @@ JSEOF
   rm -f "$tmp_js"
 
   local result=""
-  result=$("$dbus_cmd" org.kde.klipper /klipper org.kde.klipper.klipper \
-    getClipboardContents 2>/dev/null || true)
+  result=$("$dbus_cmd" org.kde.klipper /klipper \
+    org.kde.klipper.klipper.getClipboardContents 2>/dev/null || true)
 
-  "$dbus_cmd" org.kde.klipper /klipper org.kde.klipper.klipper \
-    setClipboardContents "$prev_clipboard" >/dev/null 2>&1 || true
+  "$dbus_cmd" org.kde.klipper /klipper \
+    org.kde.klipper.klipper.setClipboardContents "$prev_clipboard" >/dev/null 2>&1 || true
 
   printf '%s' "$result"
 }
@@ -835,6 +837,8 @@ JSEOF
   if [[ -n "$script_id" && "$script_id" =~ ^[0-9]+$ ]]; then
     "$dbus_cmd" org.kde.KWin "/Scripting/Script${script_id}" \
       org.kde.kwin.Script.run >/dev/null 2>&1 || true
+    "$dbus_cmd" org.kde.KWin /Scripting \
+      org.kde.kwin.Scripting.start >/dev/null 2>&1 || true
     sleep 1.2
   fi
 
