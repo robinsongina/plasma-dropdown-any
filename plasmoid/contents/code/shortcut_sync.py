@@ -226,7 +226,10 @@ def _build_owners_index():
                 #   [2] componentUniqueName, [3] componentFriendlyName,
                 #   [4] contextUniqueName, [5] contextFriendlyName,
                 #   [6] keys (active), [7] defaultKeys.
-                if not isinstance(record, (list, tuple)) or len(record) < 8:
+                # KGlobalShortcutInfo (ssssssaiai): six strings + active and
+                # default key arrays (eight fields); tolerate seven-field
+                # variants defensively, where index 6 is still the active keys.
+                if not isinstance(record, (list, tuple)) or len(record) < 7:
                     continue
                 active_keys = record[6]
                 if not isinstance(active_keys, (list, tuple)):
@@ -350,7 +353,7 @@ def _live_owners_for_key(key):
         return None
     owners = []
     for record in parsed[0]:
-        if not isinstance(record, (list, tuple)) or len(record) < 8:
+        if not isinstance(record, (list, tuple)) or len(record) < 7:
             continue
         active_keys = record[6] if isinstance(record[6], (list, tuple)) else []
         owners.append({
