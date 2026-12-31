@@ -33,6 +33,7 @@ Subcommands:
   list-windows        List running window classes (one "class → title" per line)
   list-screens        List screen names (one per line, first: "At cursor screen")
   reload-script       Reload plasma-dropdown-any KWin script via DBus
+  shortcut-conflicts <seq>  JSON list of other actions holding shortcut <seq>
   check-tools         Check required tools; emit JSON to stdout
 
 Exit codes:
@@ -834,6 +835,30 @@ print(json.dumps(result))
 PYEOF
 }
 
+# ─── subcommand: shortcut-conflicts ──────────────────────────────────────────────
+# Reports which other KGlobalAccel actions currently hold the given shortcut so
+# the config UI can ask about reassigning with its own (correctly localized)
+# dialog instead of the built-in KeySequenceItem one.
+
+cmd_shortcut_conflicts() {
+  [[ $# -ge 1 ]] || {
+    echo "ERROR: shortcut-conflicts requires a shortcut argument" >&2
+    exit 2
+  }
+  local script_dir=""
+  script_dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+  local script_dir_py="$script_dir"
+  SHORTCUT_SEQ="$1" python3 <<PYEOF
+import json, os, sys
+sys.path.insert(0, "${script_dir_py}")
+try:
+    import shortcut_sync
+    print(json.dumps(shortcut_sync.conflicts_for(os.environ.get("SHORTCUT_SEQ", ""))))
+except Exception as e:
+    print("[]")
+PYEOF
+}
+
 # ─── main dispatch ────────────────────────────────────────────────────────────────
 [[ $# -ge 1 ]] || usage
 
@@ -846,6 +871,7 @@ save) cmd_save "$@" ;;
 list-windows) cmd_list_windows "$@" ;;
 list-screens) cmd_list_screens "$@" ;;
 reload-script) cmd_reload_script "$@" ;;
+shortcut-conflicts) cmd_shortcut_conflicts "$@" ;;
 check-tools) cmd_check_tools "$@" ;;
 -h | --help) usage ;;
 *)

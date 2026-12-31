@@ -43,6 +43,8 @@ Item {
     property bool dirty:          false
     property bool _saving:        false
     property bool _loadingWindows: false
+    // Pending shortcut assignment waiting for the conflict query/conversation.
+    property var  _pendingShortcut: null
 
     // Fixed global shortcuts (not per-slot) — repeat-last and live resize.
     // Defaults mirror what main.js used before these became configurable.
@@ -104,6 +106,58 @@ Item {
         }
     }
 
+    // ── shortcut reassignment question ────────────────────────────────────────
+    // Own dialog instead of the KeySequenceItem built-in conflict dialog,
+    // whose multi-action text is broken by a missing i18n argument in the
+    // installed KQuickControlsPrivate ("%1(I18N_ARGUMENT_MISSING)").
+    Controls.Dialog {
+        id: conflictDialog
+        modal: true
+        title: qsTr("Shortcut already assigned")
+        property var pending: null
+        property string message: ""
+
+        contentItem: Controls.Label {
+            text: conflictDialog.message
+            wrapMode: Text.Wrap
+            padding: Kirigami.Units.largeSpacing
+        }
+
+        footer: Controls.DialogButtonBox {
+            Controls.Button {
+                text: qsTr("Reassign")
+                highlighted: true
+                onClicked: conflictDialog.accept()
+            }
+            Controls.Button {
+                text: qsTr("Cancel")
+                onClicked: conflictDialog.reject()
+            }
+        }
+
+        onAccepted: {
+            var p = pending
+            pending = null
+            if (p) {
+                p.apply()
+            }
+        }
+        onRejected: {
+            var p = pending
+            pending = null
+            if (p) {
+                p.revert()
+            }
+        }
+        onClosed: {
+            var p = pending
+            pending = null
+            if (p) {
+                p.revert()
+            }
+        }
+    }
+
     // ── lifecycle ─────────────────────────────────────────────────────────────
     Component.onCompleted: {
         bridge.run("load")
@@ -119,6 +173,42 @@ Item {
         else if (verb === "check-tools")   _onCheckTools(exitCode, stdout)
         else if (verb === "save")          _onSave(exitCode, stderr)
         else if (verb === "reload-script") _onReload(exitCode, stderr)
+        else if (verb === "shortcut-conflicts") _onShortcutConflicts(exitCode, stdout)
+    }
+
+    // ── shortcut conflict flow ────────────────────────────────────────────────
+    // Ask config-helper.sh which other KGlobalAccel actions hold `seq`; apply
+    // immediately when it is free, otherwise show our own reassignment dialog.
+    function requestShortcut(seq, prev, applyFn, revertFn) {
+        _pendingShortcut = { seq: seq, prev: prev, apply: applyFn, revert: revertFn }
+        bridge.run("shortcut-conflicts", seq)
+    }
+
+    function _onShortcutConflicts(exitCode, stdout) {
+        var pending = _pendingShortcut
+        _pendingShortcut = null
+        if (!pending) return
+        var list = []
+        if (exitCode === 0 && stdout.length > 0) {
+            try {
+                list = JSON.parse(stdout)
+            } catch (e) {
+                list = []
+            }
+        }
+        if (!list || list.length === 0) {
+            pending.apply()
+            return
+        }
+        var lines = []
+        for (var i = 0; i < list.length; i++) {
+            lines.push(qsTr("Action '%1' of %2").arg(list[i].friendly).arg(list[i].component_friendly))
+        }
+        conflictDialog.message = qsTr("Shortcut '%1' is already assigned to the following actions:\n%2\n\nDo you want to reassign it?")
+            .arg(pending.seq)
+            .arg(lines.join("\n"))
+        conflictDialog.pending = pending
+        conflictDialog.open()
     }
 
     function _onLoad(exitCode, stdout, stderr) {
@@ -700,10 +790,18 @@ Item {
                                 KQuickControls.KeySequenceItem {
                                     Layout.preferredWidth: 140
                                     keySequence: model.shortcut
-                                    checkForConflictsAgainst: 2  // ShortcutTypes.GlobalShortcuts
+                                    checkForConflictsAgainst: 0  // asked by requestShortcut
                                     onKeySequenceModified: {
-                                        regularSlotModel.set(slotRow.slotIdx, { shortcut: keySequence.toString() })
-                                        dirty = true
+                                        var seq = keySequence.toString()
+                                        var idx = slotRow.slotIdx
+                                        var prev = regularSlotModel.get(idx).shortcut
+                                        requestShortcut(seq, prev, function() {
+                                            regularSlotModel.set(idx, { shortcut: seq })
+                                            dirty = true
+                                        }, function() {
+                                            regularSlotModel.set(idx, { shortcut: "" })
+                                            regularSlotModel.set(idx, { shortcut: prev })
+                                        })
                                     }
                                 }
 
@@ -952,10 +1050,18 @@ Item {
                                 KQuickControls.KeySequenceItem {
                                     Layout.preferredWidth: 140
                                     keySequence: model.shortcut
-                                    checkForConflictsAgainst: 2  // ShortcutTypes.GlobalShortcuts
+                                    checkForConflictsAgainst: 0  // asked by requestShortcut
                                     onKeySequenceModified: {
-                                        tempSlotModel.set(tempSlotRow.slotIdx, { shortcut: keySequence.toString() })
-                                        dirty = true
+                                        var seq = keySequence.toString()
+                                        var idx = tempSlotRow.slotIdx
+                                        var prev = tempSlotModel.get(idx).shortcut
+                                        requestShortcut(seq, prev, function() {
+                                            tempSlotModel.set(idx, { shortcut: seq })
+                                            dirty = true
+                                        }, function() {
+                                            tempSlotModel.set(idx, { shortcut: "" })
+                                            tempSlotModel.set(idx, { shortcut: prev })
+                                        })
                                     }
                                 }
 
@@ -1347,10 +1453,18 @@ Item {
                                 KQuickControls.KeySequenceItem {
                                     Layout.preferredWidth: 140
                                     keySequence: model.shortcut
-                                    checkForConflictsAgainst: 2  // ShortcutTypes.GlobalShortcuts
+                                    checkForConflictsAgainst: 0  // asked by requestShortcut
                                     onKeySequenceModified: {
-                                        tileModel.set(tileRow.tileIdx, { shortcut: keySequence.toString() })
-                                        dirty = true
+                                        var seq = keySequence.toString()
+                                        var idx = tileRow.tileIdx
+                                        var prev = tileModel.get(idx).shortcut
+                                        requestShortcut(seq, prev, function() {
+                                            tileModel.set(idx, { shortcut: seq })
+                                            dirty = true
+                                        }, function() {
+                                            tileModel.set(idx, { shortcut: "" })
+                                            tileModel.set(idx, { shortcut: prev })
+                                        })
                                     }
                                 }
 
@@ -1738,10 +1852,18 @@ Item {
                             KQuickControls.KeySequenceItem {
                                 Layout.preferredWidth: 130
                                 keySequence: root[modelData.prop]
-                                checkForConflictsAgainst: 2  // ShortcutTypes.GlobalShortcuts
+                                checkForConflictsAgainst: 0  // asked by requestShortcut
                                 onKeySequenceModified: {
-                                    root[modelData.prop] = keySequence.toString()
-                                    dirty = true
+                                    var seq = keySequence.toString()
+                                    var prop = modelData.prop
+                                    var prev = root[prop]
+                                    requestShortcut(seq, prev, function() {
+                                        root[prop] = seq
+                                        dirty = true
+                                    }, function() {
+                                        root[prop] = ""
+                                        root[prop] = prev
+                                    })
                                 }
                             }
                         }

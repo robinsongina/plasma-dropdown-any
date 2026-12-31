@@ -40,6 +40,24 @@ class ShortcutStore(QObject):
     reload-script subcommand runs, so the script re-registers the shortcuts.
     """
 
+    @pyqtSlot(str, result=str)
+    def conflicts(self, sequence):
+        """JSON list of other KGlobalAccel actions holding `sequence`.
+
+        Reuses the plasmoid's shortcut_sync (single implementation of the
+        KGlobalAccel D-Bus queries); returns [] when it is not installed.
+        """
+        sync_path = os.path.expanduser(
+            "~/.local/share/plasma/plasmoids/org.kde.plasma.dropdownany/contents/code"
+        )
+        try:
+            if sync_path not in sys.path:
+                sys.path.insert(0, sync_path)
+            import shortcut_sync
+            return json.dumps(shortcut_sync.conflicts_for(sequence))
+        except Exception:
+            return "[]"
+
     @pyqtSlot(str, result=bool)
     def save(self, changes_json):
         try:

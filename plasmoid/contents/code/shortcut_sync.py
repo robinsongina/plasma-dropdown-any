@@ -219,6 +219,37 @@ def _set_shortcut(component, action, component_friendly, friendly, keys):
     )
 
 
+def conflicts_for(shortcut, exclude_component=None, exclude_action=None):
+    """Other actions currently holding any key of `shortcut`.
+
+    Returns a list of dicts {action, friendly, component, component_friendly}.
+    Used by the config UI to show its own reassignment question instead of
+    the (mis-localized) built-in KeySequenceItem conflict dialog.
+    """
+    keys = parse_shortcut(shortcut)
+    if not keys:
+        return []
+    seen = set()
+    conflicts = []
+    for key in keys:
+        for owner in _owners_of_key(key):
+            ident = (owner["component"], owner["action"])
+            if ident in seen:
+                continue
+            seen.add(ident)
+            if (exclude_component is not None
+                    and owner["component"] == exclude_component
+                    and owner["action"] == exclude_action):
+                continue
+            conflicts.append({
+                "action": owner["action"],
+                "friendly": owner["friendly"],
+                "component": owner["component"],
+                "component_friendly": owner["component_friendly"],
+            })
+    return conflicts
+
+
 def apply_shortcut(action, description, shortcut, component="kwin",
                    component_friendly="KWin"):
     """Push one action's shortcut to the live KGlobalAccel registry.

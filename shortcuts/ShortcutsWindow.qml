@@ -32,6 +32,10 @@ Kirigami.ApplicationWindow {
     // until the next Show() refreshes the entries.
     property var overrides: ({})
     property bool dirty: false
+    // Bumped to force KeySequenceItem bindings to re-read after a cancelled
+    // reassignment (the model did not change, so the binding needs a nudge).
+    property int sequenceTick: 0
+    property var pendingShortcut: null
 
     onEntriesJsonChanged: {
         overrides = ({})
@@ -76,8 +80,73 @@ Kirigami.ApplicationWindow {
     }
 
     function displaySequence(entry) {
+        void sequenceTick
         var edited = overrides[entry.key]
         return edited !== undefined ? edited : entry.shortcut
+    }
+
+    // Own reassignment question: the KeySequenceItem built-in conflict dialog
+    // renders "%1(I18N_ARGUMENT_MISSING)" for multiple conflicting actions in
+    // the installed KQuickControlsPrivate. Conflicts come from shortcutStore.
+    function requestShortcut(entry, sequence) {
+        var list = []
+        try {
+            list = JSON.parse(shortcutStore.conflicts(sequence))
+        } catch (e) {
+            list = []
+        }
+        if (!list || list.length === 0) {
+            setShortcut(entry, sequence)
+            return
+        }
+        var lines = []
+        for (var i = 0; i < list.length; i++)
+            lines.push(qsTr("Action '%1' of %2").arg(list[i].friendly).arg(list[i].component_friendly))
+        pendingShortcut = { entry: entry, sequence: sequence }
+        conflictDialog.message = qsTr("Shortcut '%1' is already assigned to the following actions:\n%2\n\nDo you want to reassign it?")
+            .arg(sequence)
+            .arg(lines.join("\n"))
+        conflictDialog.open()
+    }
+
+    QQC.Dialog {
+        id: conflictDialog
+        modal: true
+        title: qsTr("Shortcut already assigned")
+        property string message: ""
+
+        contentItem: QQC.Label {
+            text: conflictDialog.message
+            wrapMode: Text.Wrap
+            padding: Kirigami.Units.largeSpacing
+        }
+
+        footer: QQC.DialogButtonBox {
+            QQC.Button {
+                text: qsTr("Reassign")
+                highlighted: true
+                onClicked: conflictDialog.accept()
+            }
+            QQC.Button {
+                text: qsTr("Cancel")
+                onClicked: conflictDialog.reject()
+            }
+        }
+
+        onAccepted: {
+            var p = root.pendingShortcut
+            root.pendingShortcut = null
+            if (p)
+                root.setShortcut(p.entry, p.sequence)
+        }
+        onRejected: {
+            root.pendingShortcut = null
+            root.sequenceTick++
+        }
+        onClosed: {
+            root.pendingShortcut = null
+            root.sequenceTick++
+        }
     }
 
     function setShortcut(entry, sequence) {
@@ -183,8 +252,8 @@ Kirigami.ApplicationWindow {
                         visible: row.editable
                         Layout.preferredWidth: 130
                         keySequence: row.editable ? root.displaySequence(row.modelData) : ""
-                        checkForConflictsAgainst: 2  // ShortcutTypes.GlobalShortcuts
-                        onKeySequenceModified: root.setShortcut(row.modelData, keySequence.toString())
+                        checkForConflictsAgainst: 0  // asked by requestShortcut
+                        onKeySequenceModified: root.requestShortcut(row.modelData, keySequence.toString())
                     }
                 }
             }
