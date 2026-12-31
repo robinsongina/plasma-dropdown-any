@@ -563,13 +563,16 @@ def apply_shortcut(action, description, shortcut, component="kwin",
         # Reassigning means the confirmed conflicting keys now belong to this
         # action, including another Dropdown Any action the dialog listed.
         # Write failures still clear the remaining owners and report False.
-        if _set_shortcut(
+        out = _set_shortcut(
             component=owner["component"],
             action=owner["action"],
             component_friendly=owner["component_friendly"],
             friendly=owner["friendly"],
             keys=remaining,
-        ) is None:
+        )
+        # A failed or malformed reply means the owner may still hold the
+        # conflict; record failure and keep clearing the remaining owners.
+        if out is None or _returned_keys(out) is None:
             ok = False
     return ok
 
