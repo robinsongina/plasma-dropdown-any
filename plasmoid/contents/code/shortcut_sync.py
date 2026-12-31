@@ -121,12 +121,14 @@ def _parse_sequence(seq):
 def parse_shortcut(text):
     """'Meta+Shift+F12' (or 'Ctrl+K, Ctrl+C') -> list of combined key ints, or
     None when any sequence cannot be parsed. An empty/blank string is []
-    (a deliberately unassigned shortcut)."""
+    (a deliberately unassigned shortcut). Sequences are separated by ', '
+    (comma + whitespace) in Qt portable text, so a literal comma key such as
+    'Ctrl+,' stays one sequence."""
     raw = str(text or "").strip()
     if not raw:
         return []
     keys = []
-    for seq in raw.split(","):
+    for seq in re.split(r",\s+", raw):
         if not seq.strip():
             continue
         combined = _parse_sequence(seq)
@@ -182,10 +184,18 @@ def _owners_of_key(key):
     whose order is (componentUnique, actionUnique, componentFriendly,
     actionFriendly); the fields are mapped by name below, never positionally.
     """
-    parsed = _parse_gvariant(
-        _gdbus("globalShortcutsByKey", "([%d],)" % key, "(0,)")
-    )
-    if not parsed or not isinstance(parsed, (list, tuple)) or not parsed:
+    # globalShortcutsByKey's D-Bus signature takes the key as the one-field
+    # struct '(ai)' and the match type as '(i)': gdbus tuple syntax.
+    raw = _gdbus("globalShortcutsByKey", "([%d],)" % key, "(0,)")
+    if raw is None:
+        # Query failed (gdbus missing, daemon unreachable, timeout): report
+        # the failure separately from an empty owner list so callers do not
+        # treat "unknown" as "no conflicts".
+        return None
+    parsed = _parse_gvariant(raw)
+    if parsed is None:
+        return None
+    if not isinstance(parsed, (list, tuple)) or not parsed:
         return []
     records = parsed[0]
     if not isinstance(records, (list, tuple)):
@@ -227,12 +237,17 @@ def conflicts_for(shortcut, exclude_component=None, exclude_action=None):
     the (mis-localized) built-in KeySequenceItem conflict dialog.
     """
     keys = parse_shortcut(shortcut)
+    if keys is None:
+        return None
     if not keys:
         return []
     seen = set()
     conflicts = []
     for key in keys:
-        for owner in _owners_of_key(key):
+        owners = _owners_of_key(key)
+        if owners is None:
+            return None
+        for owner in owners:
             ident = (owner["component"], owner["action"])
             if ident in seen:
                 continue
@@ -281,7 +296,12 @@ def apply_shortcut(action, description, shortcut, component="kwin",
     # Reassign: clear the other actions that still hold the same keys, now
     # that our own binding is committed in the daemon.
     for key in keys:
-        for owner in _owners_of_key(key):
+        owners = _owners_of_key(key)
+        if owners is None:
+            # Cannot verify the current owners; leave them untouched rather
+            # than guessing (our own binding above is already committed).
+            continue
+        for owner in owners:
             owner_component = owner["component"]
             owner_action = owner["action"]
             if owner_component == component and owner_action == action:

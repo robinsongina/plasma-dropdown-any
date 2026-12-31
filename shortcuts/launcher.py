@@ -54,9 +54,13 @@ class ShortcutStore(QObject):
             if sync_path not in sys.path:
                 sys.path.insert(0, sync_path)
             import shortcut_sync
-            return json.dumps(shortcut_sync.conflicts_for(sequence))
+            result = shortcut_sync.conflicts_for(sequence)
         except Exception:
-            return "[]"
+            return ""
+        if result is None:
+            # Query failed: empty string signals "unknown", distinct from [].
+            return ""
+        return json.dumps(result)
 
     @pyqtSlot(str, result=bool)
     def save(self, changes_json):

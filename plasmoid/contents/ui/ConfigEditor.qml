@@ -43,8 +43,9 @@ Item {
     property bool dirty:          false
     property bool _saving:        false
     property bool _loadingWindows: false
-    // Pending shortcut assignment waiting for the conflict query/conversation.
-    property var  _pendingShortcut: null
+    // Shortcut assignments waiting for their conflict query, FIFO: the bridge
+    // serialises config-helper calls, so responses arrive in request order.
+    property var  _pendingShortcuts: []
 
     // Fixed global shortcuts (not per-slot) — repeat-last and live resize.
     // Defaults mirror what main.js used before these became configurable.
@@ -180,23 +181,35 @@ Item {
     // Ask config-helper.sh which other KGlobalAccel actions hold `seq`; apply
     // immediately when it is free, otherwise show our own reassignment dialog.
     function requestShortcut(seq, prev, applyFn, revertFn) {
-        _pendingShortcut = { seq: seq, prev: prev, apply: applyFn, revert: revertFn }
+        _pendingShortcuts.push({ seq: seq, prev: prev, apply: applyFn, revert: revertFn })
         bridge.run("shortcut-conflicts", seq)
     }
 
     function _onShortcutConflicts(exitCode, stdout) {
-        var pending = _pendingShortcut
-        _pendingShortcut = null
-        if (!pending) return
-        var list = []
-        if (exitCode === 0 && stdout.length > 0) {
-            try {
-                list = JSON.parse(stdout)
-            } catch (e) {
-                list = []
-            }
+        if (_pendingShortcuts.length === 0) return
+        var pending = _pendingShortcuts.shift()
+        if (exitCode !== 0) {
+            // Could not check: do not silently treat it as conflict-free.
+            conflictDialog.message = qsTr("Could not check whether shortcut '%1' is already used by another action.\n\nAssign it anyway?")
+                .arg(pending.seq)
+            conflictDialog.pending = pending
+            conflictDialog.open()
+            return
         }
-        if (!list || list.length === 0) {
+        var list = []
+        try {
+            list = JSON.parse(stdout)
+        } catch (e) {
+            list = null
+        }
+        if (list === null) {
+            conflictDialog.message = qsTr("Could not check whether shortcut '%1' is already used by another action.\n\nAssign it anyway?")
+                .arg(pending.seq)
+            conflictDialog.pending = pending
+            conflictDialog.open()
+            return
+        }
+        if (list.length === 0) {
             pending.apply()
             return
         }

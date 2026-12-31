@@ -89,13 +89,28 @@ Kirigami.ApplicationWindow {
     // renders "%1(I18N_ARGUMENT_MISSING)" for multiple conflicting actions in
     // the installed KQuickControlsPrivate. Conflicts come from shortcutStore.
     function requestShortcut(entry, sequence) {
-        var list = []
+        var response = ""
         try {
-            list = JSON.parse(shortcutStore.conflicts(sequence))
+            response = String(shortcutStore.conflicts(sequence))
         } catch (e) {
-            list = []
+            response = ""
         }
-        if (!list || list.length === 0) {
+        var list = null
+        if (response !== "") {
+            try {
+                list = JSON.parse(response)
+            } catch (e) {
+                list = null
+            }
+        }
+        if (list === null) {
+            pendingShortcut = { entry: entry, sequence: sequence }
+            conflictDialog.message = qsTr("Could not check whether shortcut '%1' is already used by another action.\n\nAssign it anyway?")
+                .arg(sequence)
+            conflictDialog.open()
+            return
+        }
+        if (list.length === 0) {
             setShortcut(entry, sequence)
             return
         }

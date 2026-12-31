@@ -853,9 +853,14 @@ import json, os, sys
 sys.path.insert(0, "${script_dir_py}")
 try:
     import shortcut_sync
-    print(json.dumps(shortcut_sync.conflicts_for(os.environ.get("SHORTCUT_SEQ", ""))))
+    result = shortcut_sync.conflicts_for(os.environ.get("SHORTCUT_SEQ", ""))
 except Exception as e:
-    print("[]")
+    print(f"shortcut-conflicts failed: {e}", file=sys.stderr)
+    sys.exit(2)
+if result is None:
+    print("shortcut-conflicts: KGlobalAccel query failed", file=sys.stderr)
+    sys.exit(2)
+print(json.dumps(result))
 PYEOF
 }
 
