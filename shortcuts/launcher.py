@@ -54,6 +54,7 @@ class ShortcutStore(QObject):
             if sync_path not in sys.path:
                 sys.path.insert(0, sync_path)
             import shortcut_sync
+            shortcut_sync.reset_owner_cache()
             result = shortcut_sync.conflicts_for(sequence)
         except Exception:
             return ""

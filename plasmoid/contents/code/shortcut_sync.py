@@ -142,14 +142,14 @@ def _gvariant_str(value):
     return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
-def _gdbus(method, *args):
+def _gdbus(object_path, interface, method, *args):
     if shutil.which("gdbus") is None:
         return None
     cmd = [
         "gdbus", "call", "--session",
         "--dest", "org.kde.kglobalaccel",
-        "--object-path", "/kglobalaccel",
-        "--method", "org.kde.KGlobalAccel." + method,
+        "--object-path", object_path,
+        "--method", interface + "." + method,
     ] + list(args)
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
@@ -164,57 +164,83 @@ def _parse_gvariant(text):
     if not text:
         return None
     cleaned = re.sub(r"@[A-Za-z0-9()]+ ", "", text)
+    cleaned = re.sub(r"\bobjectpath\s+", "", cleaned)
     try:
         return ast.literal_eval(cleaned)
     except (SyntaxError, ValueError):
         return None
 
 
-def _owners_of_key(key):
-    """Actions currently holding `key`, as dicts from globalShortcutsByKey.
+# key int -> list of owner dicts, built once per process from every component's
+# allShortcutInfos. Avoids the globalShortcutsByKey (ai)/(i) struct parameters
+# entirely: every call below takes no D-Bus arguments.
+_owners_index = None
 
-    KGlobalShortcutInfo's D-Bus tuple (ssssssaiai) has this field order:
-      [0] uniqueName          = action unique name
-      [1] friendlyName        = action friendly name
-      [2] componentUniqueName
-      [3] componentFriendlyName
-      [4] contextUniqueName   [5] contextFriendlyName
-      [6] keys (active)       [7] defaultKeys
-    Note this differs from the QStringList actionId used by setShortcut,
-    whose order is (componentUnique, actionUnique, componentFriendly,
-    actionFriendly); the fields are mapped by name below, never positionally.
-    """
-    # globalShortcutsByKey's D-Bus signature takes the key as the one-field
-    # struct '(ai)' and the match type as '(i)': gdbus tuple syntax.
-    raw = _gdbus("globalShortcutsByKey", "([%d],)" % key, "(0,)")
+
+def reset_owner_cache():
+    global _owners_index
+    _owners_index = None
+
+
+def _build_owners_index():
+    raw = _gdbus("/kglobalaccel", "org.kde.KGlobalAccel", "allComponents")
     if raw is None:
-        # Query failed (gdbus missing, daemon unreachable, timeout): report
-        # the failure separately from an empty owner list so callers do not
-        # treat "unknown" as "no conflicts".
         return None
     parsed = _parse_gvariant(raw)
-    if parsed is None:
-        return None
     if not isinstance(parsed, (list, tuple)) or not parsed:
-        return []
-    records = parsed[0]
-    if not isinstance(records, (list, tuple)):
-        return []
-    owners = []
-    for record in records:
-        if not isinstance(record, (list, tuple)) or len(record) < 8:
+        return None
+    components = parsed[0]
+    if not isinstance(components, (list, tuple)):
+        return None
+    index = {}
+    for component_path in components:
+        raw_infos = _gdbus(
+            str(component_path),
+            "org.kde.kglobalaccel.Component",
+            "allShortcutInfos",
+        )
+        if raw_infos is None:
+            return None
+        infos = _parse_gvariant(raw_infos)
+        if not isinstance(infos, (list, tuple)) or not infos:
             continue
-        active_keys = record[6]
-        if not isinstance(active_keys, (list, tuple)):
+        records = infos[0]
+        if not isinstance(records, (list, tuple)):
             continue
-        owners.append({
-            "action": str(record[0]),
-            "friendly": str(record[1]),
-            "component": str(record[2]),
-            "component_friendly": str(record[3]),
-            "active_keys": active_keys,
-        })
-    return owners
+        for record in records:
+            # KGlobalShortcutInfo tuple (ssssssaiai):
+            #   [0] uniqueName (action), [1] friendlyName,
+            #   [2] componentUniqueName, [3] componentFriendlyName,
+            #   [4] contextUniqueName, [5] contextFriendlyName,
+            #   [6] keys (active), [7] defaultKeys.
+            if not isinstance(record, (list, tuple)) or len(record) < 8:
+                continue
+            active_keys = record[6]
+            if not isinstance(active_keys, (list, tuple)):
+                continue
+            owner = {
+                "action": str(record[0]),
+                "friendly": str(record[1]),
+                "component": str(record[2]),
+                "component_friendly": str(record[3]),
+                "active_keys": active_keys,
+            }
+            for key in active_keys:
+                try:
+                    index.setdefault(int(key), []).append(owner)
+                except (TypeError, ValueError):
+                    continue
+    return index
+
+
+def _owners_of_key(key):
+    """Actions currently holding `key`, or None when the query failed."""
+    global _owners_index
+    if _owners_index is None:
+        _owners_index = _build_owners_index()
+        if _owners_index is None:
+            return None
+    return _owners_index.get(int(key), [])
 
 
 def _set_shortcut(component, action, component_friendly, friendly, keys):
@@ -225,7 +251,8 @@ def _set_shortcut(component, action, component_friendly, friendly, keys):
     )
     key_list = "[%s]" % ", ".join(str(k) for k in keys)
     return _gdbus(
-        "setShortcut", action_id, key_list, "uint32 %d" % NO_AUTOLOADING
+        "/kglobalaccel", "org.kde.KGlobalAccel", "setShortcut",
+        action_id, key_list, "uint32 %d" % NO_AUTOLOADING,
     )
 
 
