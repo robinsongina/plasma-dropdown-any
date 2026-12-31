@@ -12,12 +12,13 @@ Improve Tile pairs so adding/editing a tile opens an in-plasmoid dialog with lay
 
 ## Tasks
 
-- T1: Extend config-helper.sh load/save with tileLayout<n> and tileClasses<n> (JSON array), legacy pair fallback/migration, legacy keys kept in sync for compatibility — S2, S4 — inline — commit: pending
-- T2: Generalize KWin script tile config/geometry/toggle/hide/autoHide/registration/shortcut list for N-cell layouts with template definitions — S2, S4 — inline — commit: pending
-- T3: Add ConfigEditor tile layout dialog with 9 template cards, window-class drag list, cell drop areas and editable fallback combos; replace add/edit tile row UI with preview + edit dialog — S1-S3, S5 — inline — commit: pending
-- T4: Verify load/save migration, live toggling geometry, QML render of dialog, and update README if needed — S4-S5 — inline — commit: pending
+- T1: Extend config-helper.sh load/save with tileLayout<n> and tileClasses<n> (JSON array), legacy pair fallback/migration, legacy keys kept in sync for compatibility — S2, S4 — inline — commit: 90ed2c9
+- T2: Generalize KWin script tile config/geometry/toggle/hide/autoHide/registration/shortcut list for N-cell layouts with template definitions — S2, S4 — inline — commit: 90ed2c9
+- T3: Add ConfigEditor tile layout dialog with 9 template cards, window-class drag list, cell drop areas and editable fallback combos; replace add/edit tile row UI with preview + edit dialog — S1-S3, S5 — inline — commit: 95f3b29
+- T4: Verify load/save migration, live toggling geometry, QML render of dialog, and update README if needed — S4-S5 — inline — commit: 95f3b29
 
 ## Log
 
 - L1: "Vamos a mejorar en tile pairs, cuando se vaya agregar uno abra una ventana dentro del plasmaiod y que muestre varios layouts ejemplo [Image #1] y que el usuario arrastre la window class que va configurar en el layout"
 - L2: User answers: layouts "Los 9 de la imagen"; drag source "Lista en el diálogo"; compatibility "Migrar y conservar".
+- L3: Implemented in `90ed2c9` (backend/config + KWin script) and `95f3b29` (ConfigEditor dialog + README). Verified: config-helper temp load/save migration & roundtrip (cols2/rows2 from legacy, grid4x2 classes), offscreen render of tile tab previews and dialog, QTest drag-drop of kitty into a layout cell (combo sync), qmllint/node/bash checks, unittest suite 8 OK, install.sh script plasmoid and unchanged live save.
