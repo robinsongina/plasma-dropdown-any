@@ -1940,23 +1940,35 @@ Item {
             }
 
 
-                // ── Developer options ─────────────────────────────────────────────
-            Kirigami.Card {
+            // ── Developer options ─────────────────────────────────────────────
+            // Plain heading + separator (outside a Kirigami.Card): the card
+            // did not include the wrapped description height, so its bottom
+            // border cut through the debug text.
+            ColumnLayout {
                 Layout.fillWidth: true
+                spacing: Kirigami.Units.smallSpacing
 
-                header: Kirigami.Heading {
+                Kirigami.Heading {
                     level: 3
-                    padding: Kirigami.Units.smallSpacing
                     text: qsTr("Developer options")
                 }
+                Kirigami.Separator { Layout.fillWidth: true }
 
-                contentItem: Controls.CheckBox {
-                    text: qsTr("Enable debug mode — shows an OSD notification on every shortcut trigger with the window class, action taken, and any errors")
+                Controls.CheckBox {
+                    text: qsTr("Enable debug mode")
                     checked: root.debugMode
                     onToggled: {
                         root.debugMode = checked
                         dirty = true
                     }
+                }
+
+                Controls.Label {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Kirigami.Units.gridUnit * 1.5
+                    text: qsTr("Shows an OSD notification on every shortcut trigger with the window class, action taken, and any errors")
+                    wrapMode: Text.WordWrap
+                    color: Kirigami.Theme.disabledTextColor
                 }
             }
 
