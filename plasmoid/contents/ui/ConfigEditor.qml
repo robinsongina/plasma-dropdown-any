@@ -913,7 +913,21 @@ Item {
         return -1
     }
 
+    function commitTileCellEditor() {
+        if (_tileDialogSelectedCell < 0
+                || typeof cellClassCombo === "undefined" || !cellClassCombo)
+            return
+        var text = String(cellClassCombo.editText || "").trim()
+        if ((_tileDialogClasses[_tileDialogSelectedCell] || "") === text)
+            return
+        var arr = _tileDialogClasses.slice()
+        arr[_tileDialogSelectedCell] = text
+        _tileDialogClasses = arr
+    }
+
     function selectTileDialogCell(idx) {
+        if (idx !== _tileDialogSelectedCell)
+            commitTileCellEditor()
         _tileDialogSelectedCell = idx
         if (typeof cellClassCombo !== "undefined" && cellClassCombo) {
             cellClassCombo.editText = idx >= 0 ? (_tileDialogClasses[idx] || "") : ""
@@ -931,6 +945,7 @@ Item {
     }
 
     function selectTileLayout(id) {
+        commitTileCellEditor()
         var layoutId = tileLayoutById(id).id
         var arr = normalizeTileClasses(layoutId, _tileDialogClasses)
         _tileDialogLayout = layoutId
@@ -953,7 +968,9 @@ Item {
         _tileDragging = false
         _tileDragClass = ""
         _tileDragHoverCell = -1
-        selectTileDialogCell(-1)
+        _tileDialogSelectedCell = -1
+        if (typeof cellClassCombo !== "undefined" && cellClassCombo)
+            cellClassCombo.editText = ""
         tileDialog.open()
     }
 
@@ -982,6 +999,7 @@ Item {
     }
 
     function acceptTileDialog() {
+        commitTileCellEditor()
         var layoutId = tileLayoutById(_tileDialogLayout).id
         var classes = normalizeTileClasses(layoutId, _tileDialogClasses)
         if (_tileEditIndex >= 0)
