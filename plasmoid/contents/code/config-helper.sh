@@ -374,15 +374,16 @@ for i, slot in enumerate(slots, 1):
     is_temp = bool(slot.get("temporary", False))
     cls = "" if is_temp else slot.get("windowClass", "")
     sc = slot.get("shortcut", "")
-    if not sc:
-        continue
     old_sc = old_slots.get(n, "")
     old_action = None
+    old_description = ""
     if old_sc:
         if old_slot_temp.get(n):
             old_action = f"DropdownAny-Temp{n}"
+            old_description = f"Dropdown temp slot {n} (binds to focused app)"
         elif old_slot_classes.get(n):
             old_action = f"DropdownAny-{old_slot_classes[n]}"
+            old_description = f"Dropdown toggle: {old_slot_classes[n]}"
     if is_temp:
         action = f"DropdownAny-Temp{n}"
         description = f"Dropdown temp slot {n} (binds to focused app)"
@@ -390,6 +391,13 @@ for i, slot in enumerate(slots, 1):
         action = f"DropdownAny-{cls}"
         description = f"Dropdown toggle: {cls}"
     else:
+        action = None
+    if not sc:
+        # Clearing a shortcut must clear its live KGlobalAccel binding too.
+        if old_action:
+            sync_entries.append((old_action, old_description, ""))
+        continue
+    if action is None:
         continue
     if action != old_action or sc != old_sc:
         sync_entries.append((action, description, sc))
@@ -398,11 +406,18 @@ for i, tile in enumerate(data.get("tiles", []), 1):
     cls_l = tile.get("classLeft", "")
     cls_r = tile.get("classRight", "")
     sc = tile.get("shortcut", "")
-    if not ((cls_l or cls_r) and sc):
-        continue
     old_l, old_r = old_tile_classes.get(n, ("", ""))
     old_sc = old_tiles.get(n, "")
-    if not (old_l or old_r) or not old_sc or sc != old_sc:
+    old_has = bool((old_l or old_r) and old_sc)
+    if not sc:
+        if old_has:
+            sync_entries.append((f"DropdownTile-{n}",
+                                 f"Dropdown tile: {old_l or '—'} | {old_r or '—'}",
+                                 ""))
+        continue
+    if not (cls_l or cls_r):
+        continue
+    if not old_has or sc != old_sc:
         sync_entries.append((f"DropdownTile-{n}",
                              f"Dropdown tile: {cls_l or '—'} | {cls_r or '—'}", sc))
 

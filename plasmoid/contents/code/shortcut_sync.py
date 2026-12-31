@@ -266,10 +266,14 @@ def _set_shortcut(component, action, component_friendly, friendly, keys):
         _gvariant_str(s) for s in (component, action, component_friendly, friendly)
     )
     key_list = "[%s]" % ", ".join(str(k) for k in keys)
-    return _gdbus(
+    out = _gdbus(
         "/kglobalaccel", "org.kde.KGlobalAccel", "setShortcut",
         action_id, key_list, "uint32 %d" % NO_AUTOLOADING,
     )
+    # The mutation may move keys between actions; a stale index would let a
+    # later entry in the same save clear a binding that was just assigned.
+    reset_owner_cache()
+    return out
 
 
 def conflicts_for(shortcut, exclude_component=None, exclude_action=None):
@@ -335,12 +339,12 @@ def apply_shortcut(action, description, shortcut, component="kwin",
         parsed = _parse_gvariant(out)
         if not (isinstance(parsed, (list, tuple)) and parsed and parsed[0]):
             # An action KGlobalAccel does not know yet (e.g. a new slot class)
-            # is registered by KWin's script reload from the saved config;
-            # there is no live binding to reassign until then. A known action
-            # returning no keys is a real rejection.
-            if _action_exists(component, action) is False:
-                return True
-            return False
+            # is registered by KWin's script reload from the saved config.
+            # Keep going to the reassignment loop so a confirmed conflict is
+            # still cleared from its previous owner. A known action returning
+            # no keys is a real rejection.
+            if _action_exists(component, action) is not False:
+                return False
 
     # Reassign: clear the other actions that still hold the same keys, now
     # that our own binding is committed in the daemon.

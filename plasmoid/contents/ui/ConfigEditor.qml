@@ -46,6 +46,9 @@ Item {
     // Shortcut assignments waiting for their conflict query, FIFO: the bridge
     // serialises config-helper calls, so responses arrive in request order.
     property var  _pendingShortcuts: []
+    // Responses from finished conflict queries, paired FIFO with
+    // _pendingShortcuts once the modal dialog has a decision.
+    property var  _shortcutResults: []
 
     // Fixed global shortcuts (not per-slot) — repeat-last and live resize.
     // Defaults mirror what main.js used before these became configurable.
@@ -142,6 +145,7 @@ Item {
             if (p) {
                 p.apply()
             }
+            root._processShortcutQueue()
         }
         onRejected: {
             var p = pending
@@ -149,6 +153,7 @@ Item {
             if (p) {
                 p.revert()
             }
+            root._processShortcutQueue()
         }
         onClosed: {
             var p = pending
@@ -156,6 +161,7 @@ Item {
             if (p) {
                 p.revert()
             }
+            root._processShortcutQueue()
         }
     }
 
@@ -186,42 +192,54 @@ Item {
     }
 
     function _onShortcutConflicts(exitCode, stdout) {
-        if (_pendingShortcuts.length === 0) return
-        var pending = _pendingShortcuts.shift()
-        if (exitCode !== 0) {
-            // Could not check: do not silently treat it as conflict-free.
-            conflictDialog.message = qsTr("Could not check whether shortcut '%1' is already used by another action.\n\nAssign it anyway?")
+        _shortcutResults.push({ exitCode: exitCode, stdout: stdout })
+        _processShortcutQueue()
+    }
+
+    // Strictly serial: while the modal dialog awaits a decision no later
+    // queued response is shifted, applied or allowed to overwrite pending.
+    function _processShortcutQueue() {
+        while (conflictDialog.pending === null
+               && _shortcutResults.length > 0
+               && _pendingShortcuts.length > 0) {
+            var pending = _pendingShortcuts.shift()
+            var result = _shortcutResults.shift()
+            if (result.exitCode !== 0) {
+                // Could not check: do not silently treat it as conflict-free.
+                conflictDialog.message = qsTr("Could not check whether shortcut '%1' is already used by another action.\n\nAssign it anyway?")
+                    .arg(pending.seq)
+                conflictDialog.pending = pending
+                conflictDialog.open()
+                return
+            }
+            var list = []
+            try {
+                list = JSON.parse(result.stdout)
+            } catch (e) {
+                list = null
+            }
+            if (list === null) {
+                conflictDialog.message = qsTr("Could not check whether shortcut '%1' is already used by another action.\n\nAssign it anyway?")
+                    .arg(pending.seq)
+                conflictDialog.pending = pending
+                conflictDialog.open()
+                return
+            }
+            if (list.length === 0) {
+                pending.apply()
+                continue
+            }
+            var lines = []
+            for (var i = 0; i < list.length; i++) {
+                lines.push(qsTr("Action '%1' of %2").arg(list[i].friendly).arg(list[i].component_friendly))
+            }
+            conflictDialog.message = qsTr("Shortcut '%1' is already assigned to the following actions:\n%2\n\nDo you want to reassign it?")
                 .arg(pending.seq)
+                .arg(lines.join("\n"))
             conflictDialog.pending = pending
             conflictDialog.open()
             return
         }
-        var list = []
-        try {
-            list = JSON.parse(stdout)
-        } catch (e) {
-            list = null
-        }
-        if (list === null) {
-            conflictDialog.message = qsTr("Could not check whether shortcut '%1' is already used by another action.\n\nAssign it anyway?")
-                .arg(pending.seq)
-            conflictDialog.pending = pending
-            conflictDialog.open()
-            return
-        }
-        if (list.length === 0) {
-            pending.apply()
-            return
-        }
-        var lines = []
-        for (var i = 0; i < list.length; i++) {
-            lines.push(qsTr("Action '%1' of %2").arg(list[i].friendly).arg(list[i].component_friendly))
-        }
-        conflictDialog.message = qsTr("Shortcut '%1' is already assigned to the following actions:\n%2\n\nDo you want to reassign it?")
-            .arg(pending.seq)
-            .arg(lines.join("\n"))
-        conflictDialog.pending = pending
-        conflictDialog.open()
     }
 
     function _onLoad(exitCode, stdout, stderr) {
