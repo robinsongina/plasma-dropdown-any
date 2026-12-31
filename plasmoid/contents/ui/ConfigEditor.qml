@@ -145,7 +145,6 @@ Item {
             if (p) {
                 p.apply()
             }
-            root._processShortcutQueue()
         }
         onRejected: {
             var p = pending
@@ -153,7 +152,6 @@ Item {
             if (p) {
                 p.revert()
             }
-            root._processShortcutQueue()
         }
         onClosed: {
             var p = pending
@@ -161,7 +159,9 @@ Item {
             if (p) {
                 p.revert()
             }
-            root._processShortcutQueue()
+            // Defer until the close path has fully finished, otherwise a new
+            // dialog opened here can be closed/reverted by the dying dialog.
+            Qt.callLater(function() { root._processShortcutQueue() })
         }
     }
 
