@@ -117,6 +117,16 @@ Binding and releasing a temp slot each show a brief OSD confirmation (e.g. "Temp
 
 **Animation:** since a temporary slot's class isn't known ahead of time, it can't get a per-slot style/duration like regular slots do. Instead, all temporary slots share one fallback style/duration, set at the bottom of the **Temporary slots** tab (separate from each regular slot's own Style/Duration fields). The bundled slide effect recognizes a temporary slot's window by behavior — it always has `skipSwitcher` set while being moved (the only one of `skipTaskbar`/`skipPager`/`skipSwitcher` actually exposed to KWin effects) — rather than by a pre-registered class list.
 
+### Tile layouts
+
+A tile layout toggles several windows together with one shortcut. Click **Add tile layout** (or **Edit layout** on an existing row) to open a dialog inside the widget:
+
+- Pick one of nine templates: Full, 2 columns, 3 columns, 2 rows, Focus 1:2:1, 4 columns, 2x2 grid, Fill + side, and 4x2 grid (up to 8 windows).
+- Drag a window class from the **Windows** list in the dialog onto a cell, or select a cell and use the editable combo as a fallback.
+- Per-tile settings (shortcut, split ratio for the 2-cell templates, width/height %, screen, direction, opacity, style/duration, all workspaces, auto-hide) stay in the tile row.
+
+Existing two-window tile pairs migrate automatically: horizontal pairs become 2 columns, vertical pairs become 2 rows, keeping their classes, shortcut, split ratio and remaining settings.
+
 ### Live resize shortcuts
 
 While a dropdown window is active (focused), four shortcuts adjust its size in real time:

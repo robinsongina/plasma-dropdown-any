@@ -121,9 +121,30 @@ Item {
     readonly property var styleValues: ["Smooth", "Elastic", "Bounce", "Back", "Linear", "Flip3D"]
     readonly property var styleLabels: [qsTr("Smooth"), qsTr("Elastic"), qsTr("Bounce"), qsTr("Back"), qsTr("Linear"), qsTr("Flip 3D")]
 
-    // Tile pair split axis. Index-aligned with orientationValues.
-    readonly property var orientationValues: ["horizontal", "vertical"]
-    readonly property var orientationLabels: [qsTr("Horizontal (side by side)"), qsTr("Vertical (top/bottom)")]
+    // Tile layout templates: each cell is [x, y, width, height] as fractions
+    // of the tile box. Must match TILE_LAYOUTS in contents/code/main.js.
+    readonly property var tileLayouts: [
+        { id: "full", label: qsTr("Full"), cells: [[0, 0, 1, 1]] },
+        { id: "cols2", label: qsTr("2 columns"), cells: [[0, 0, 0.5, 1], [0.5, 0, 0.5, 1]] },
+        { id: "cols3", label: qsTr("3 columns"), cells: [[0, 0, 1/3, 1], [1/3, 0, 1/3, 1], [2/3, 0, 1/3, 1]] },
+        { id: "rows2", label: qsTr("2 rows"), cells: [[0, 0, 1, 0.5], [0, 0.5, 1, 0.5]] },
+        { id: "focus", label: qsTr("Focus 1:2:1"), cells: [[0, 0, 0.25, 1], [0.25, 0, 0.5, 1], [0.75, 0, 0.25, 1]] },
+        { id: "cols4", label: qsTr("4 columns"), cells: [[0, 0, 0.25, 1], [0.25, 0, 0.25, 1], [0.5, 0, 0.25, 1], [0.75, 0, 0.25, 1]] },
+        { id: "grid2x2", label: qsTr("2x2 grid"), cells: [[0, 0, 0.5, 0.5], [0.5, 0, 0.5, 0.5], [0, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]] },
+        { id: "fillSide", label: qsTr("Fill + side"), cells: [[0, 0, 0.75, 1], [0.75, 0, 0.25, 1]] },
+        { id: "grid4x2", label: qsTr("4x2 grid"), cells: [[0, 0, 0.25, 0.5], [0.25, 0, 0.25, 0.5], [0.5, 0, 0.25, 0.5], [0.75, 0, 0.25, 0.5], [0, 0.5, 0.25, 0.5], [0.25, 0.5, 0.25, 0.5], [0.5, 0.5, 0.25, 0.5], [0.75, 0.5, 0.25, 0.5]] }
+    ]
+
+    // Tile layout dialog state (drag class from list onto a cell).
+    property int    _tileEditIndex: -1
+    property string _tileDialogLayout: "cols2"
+    property var    _tileDialogClasses: []
+    property int    _tileDialogSelectedCell: -1
+    property bool   _tileDragging: false
+    property string _tileDragClass: ""
+    property real   _tileDragX: 0
+    property real   _tileDragY: 0
+    property int    _tileDragHoverCell: -1
 
     // ── subprocess bridge ─────────────────────────────────────────────────────
     ExecBridge {
@@ -184,6 +205,324 @@ Item {
             Qt.callLater(function() { root._processShortcutQueue() })
         }
     }
+
+    // ── tile layout picker dialog ────────────────────────────────────────────
+    Controls.Dialog {
+        id: tileDialog
+        modal: true
+        title: root._tileEditIndex >= 0 ? qsTr("Edit tile layout") : qsTr("Add tile layout")
+        width: Math.min(root.width - 24, 780)
+        height: Math.min(root.height - 24, 600)
+        x: Math.max(12, Math.round((root.width - width) / 2))
+        y: Math.max(12, Math.round((root.height - height) / 2))
+        closePolicy: Controls.Popup.CloseOnEscape
+
+        onClosed: {
+            root._tileDragging = false
+            root._tileDragClass = ""
+            root._tileDragHoverCell = -1
+        }
+
+        contentItem: ColumnLayout {
+            spacing: Kirigami.Units.smallSpacing
+
+            Controls.Label {
+                text: qsTr("Choose a layout")
+                font.bold: true
+            }
+
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 3
+                columnSpacing: Kirigami.Units.smallSpacing
+                rowSpacing: Kirigami.Units.smallSpacing
+
+                Repeater {
+                    model: root.tileLayouts
+                    delegate: Controls.Button {
+                        id: layoutCard
+                        property var layoutData: modelData
+                        Layout.fillWidth: true
+                        implicitHeight: 86
+                        checkable: true
+                        checked: root._tileDialogLayout === layoutCard.layoutData.id
+                        onClicked: root.selectTileLayout(layoutCard.layoutData.id)
+                        contentItem: ColumnLayout {
+                            spacing: 2
+                            Item {
+                                id: cardPreview
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 52
+                                Repeater {
+                                    model: layoutCard.layoutData.cells
+                                    delegate: Rectangle {
+                                        x: modelData[0] * cardPreview.width + 2
+                                        y: modelData[1] * cardPreview.height + 2
+                                        width: Math.max(2, modelData[2] * cardPreview.width - 4)
+                                        height: Math.max(2, modelData[3] * cardPreview.height - 4)
+                                        radius: 2
+                                        color: Kirigami.Theme.alternateBackgroundColor
+                                        border.width: 1
+                                        border.color: Kirigami.Theme.disabledTextColor
+                                    }
+                                }
+                            }
+                            Controls.Label {
+                                Layout.fillWidth: true
+                                text: layoutCard.layoutData.label
+                                horizontalAlignment: Text.AlignHCenter
+                                font.pointSize: 8
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+                }
+            }
+
+            Kirigami.Separator { Layout.fillWidth: true }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: Kirigami.Units.largeSpacing
+
+                ColumnLayout {
+                    Layout.preferredWidth: 190
+                    Layout.fillHeight: true
+                    spacing: Kirigami.Units.smallSpacing
+
+                    Controls.Label {
+                        text: qsTr("Windows (drag onto a cell)")
+                        font.bold: true
+                    }
+
+                    Controls.Label {
+                        Layout.fillWidth: true
+                        visible: windowClassModel.count === 0
+                        text: qsTr("No windows detected yet…")
+                        color: Kirigami.Theme.disabledTextColor
+                        wrapMode: Text.WordWrap
+                    }
+
+                    ListView {
+                        id: windowClassList
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        spacing: 2
+                        model: windowClassModel
+                        delegate: Rectangle {
+                            id: classRow
+                            property string cls: model.cls
+                            width: windowClassList.width
+                            height: 32
+                            radius: 4
+                            color: root._tileDragging && root._tileDragClass === classRow.cls
+                                ? Kirigami.Theme.highlightColor
+                                : Kirigami.Theme.alternateBackgroundColor
+                            border.width: 1
+                            border.color: Kirigami.Theme.disabledTextColor
+                            Controls.Label {
+                                anchors.fill: parent
+                                anchors.leftMargin: 6
+                                anchors.rightMargin: 6
+                                verticalAlignment: Text.AlignVCenter
+                                text: classRow.cls
+                                elide: Text.ElideRight
+                                font.family: "monospace"
+                                color: root._tileDragging && root._tileDragClass === classRow.cls
+                                    ? Kirigami.Theme.highlightedTextColor
+                                    : Kirigami.Theme.textColor
+                            }
+                            MouseArea {
+                                id: classDragArea
+                                anchors.fill: parent
+                                cursorShape: Qt.OpenHandCursor
+                                preventStealing: true
+                                onPressed: function(mouse) {
+                                    var pt = mapToItem(layoutPreviewCanvas, mouse.x, mouse.y)
+                                    root._tileDragClass = classRow.cls
+                                    root._tileDragX = pt.x
+                                    root._tileDragY = pt.y
+                                    root._tileDragHoverCell = root.tileCellAt(pt.x, pt.y)
+                                    root._tileDragging = true
+                                }
+                                onPositionChanged: function(mouse) {
+                                    if (!root._tileDragging) return
+                                    var pt = mapToItem(layoutPreviewCanvas, mouse.x, mouse.y)
+                                    root._tileDragX = pt.x
+                                    root._tileDragY = pt.y
+                                    root._tileDragHoverCell = root.tileCellAt(pt.x, pt.y)
+                                }
+                                onReleased: function(mouse) {
+                                    if (!root._tileDragging) return
+                                    var pt = mapToItem(layoutPreviewCanvas, mouse.x, mouse.y)
+                                    var cell = root.tileCellAt(pt.x, pt.y)
+                                    if (cell >= 0) {
+                                        root.setTileDialogClass(cell, root._tileDragClass)
+                                        root.selectTileDialogCell(cell)
+                                    }
+                                    root._tileDragging = false
+                                    root._tileDragClass = ""
+                                    root._tileDragHoverCell = -1
+                                }
+                                onCanceled: {
+                                    root._tileDragging = false
+                                    root._tileDragClass = ""
+                                    root._tileDragHoverCell = -1
+                                }
+                            }
+                        }
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: Kirigami.Units.smallSpacing
+
+                    Controls.Label {
+                        text: root.tileLayoutById(root._tileDialogLayout).label
+                        font.bold: true
+                    }
+
+                    Rectangle {
+                        id: layoutPreviewFrame
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        color: Kirigami.Theme.backgroundColor
+                        border.width: 1
+                        border.color: Kirigami.Theme.disabledTextColor
+                        radius: 6
+
+                        Item {
+                            id: layoutPreviewCanvas
+                            anchors.fill: parent
+                            anchors.margins: 6
+
+                            Repeater {
+                                model: root.tileLayoutCells(root._tileDialogLayout)
+                                delegate: Rectangle {
+                                    id: cellRect
+                                    property var cell: modelData
+                                    property int cellIndex: index
+                                    x: cell[0] * layoutPreviewCanvas.width
+                                    y: cell[1] * layoutPreviewCanvas.height
+                                    width: Math.max(2, cell[2] * layoutPreviewCanvas.width - 2)
+                                    height: Math.max(2, cell[3] * layoutPreviewCanvas.height - 2)
+                                    radius: 4
+                                    color: root._tileDragging && root._tileDragHoverCell === cellIndex
+                                        ? Kirigami.Theme.highlightColor
+                                        : (root._tileDialogSelectedCell === cellIndex
+                                            ? Kirigami.Theme.alternateBackgroundColor
+                                            : Kirigami.Theme.backgroundColor)
+                                    border.width: root._tileDialogSelectedCell === cellIndex ? 2 : 1
+                                    border.color: root._tileDialogSelectedCell === cellIndex
+                                        ? Kirigami.Theme.focusColor
+                                        : Kirigami.Theme.disabledTextColor
+                                    Controls.Label {
+                                        anchors.fill: parent
+                                        anchors.margins: 4
+                                        horizontalAlignment: Text.AlignHCenter
+                                        verticalAlignment: Text.AlignVCenter
+                                        text: (root._tileDialogClasses[cellRect.cellIndex] || "")
+                                            || qsTr("Drop class")
+                                        color: root._tileDialogClasses[cellRect.cellIndex]
+                                            ? Kirigami.Theme.textColor
+                                            : Kirigami.Theme.disabledTextColor
+                                        elide: Text.ElideRight
+                                        wrapMode: Text.WrapAnywhere
+                                        font.family: "monospace"
+                                        font.pointSize: 8
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: root.selectTileDialogCell(cellRect.cellIndex)
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                id: tileDragGhost
+                                visible: root._tileDragging && root._tileDragClass !== ""
+                                x: root._tileDragX - width / 2
+                                y: root._tileDragY - height / 2
+                                z: 100
+                                width: Math.min(layoutPreviewCanvas.width, dragGhostLabel.implicitWidth + 12)
+                                height: dragGhostLabel.implicitHeight + 6
+                                radius: 4
+                                color: Kirigami.Theme.highlightColor
+                                border.width: 1
+                                border.color: Kirigami.Theme.focusColor
+                                Controls.Label {
+                                    id: dragGhostLabel
+                                    anchors.centerIn: parent
+                                    text: root._tileDragClass
+                                    color: Kirigami.Theme.highlightedTextColor
+                                    font.family: "monospace"
+                                    font.pointSize: 8
+                                }
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Kirigami.Units.smallSpacing
+
+                        Controls.Label {
+                            text: root._tileDialogSelectedCell >= 0
+                                ? qsTr("Cell %1:").arg(root._tileDialogSelectedCell + 1)
+                                : qsTr("Select a cell or drag a class onto it")
+                        }
+
+                        Controls.ComboBox {
+                            id: cellClassCombo
+                            visible: root._tileDialogSelectedCell >= 0
+                            Layout.fillWidth: true
+                            editable: true
+                            model: windowClassModel
+                            textRole: "cls"
+                            onActivated: function(comboIdx) {
+                                var cls = windowClassModel.get(comboIdx).cls
+                                root.setTileDialogClass(root._tileDialogSelectedCell, cls)
+                            }
+                            onAccepted: {
+                                root.setTileDialogClass(root._tileDialogSelectedCell, editText)
+                            }
+                            onActiveFocusChanged: {
+                                if (!activeFocus && root._tileDialogSelectedCell >= 0) {
+                                    root.setTileDialogClass(root._tileDialogSelectedCell, editText)
+                                }
+                            }
+                        }
+
+                        Controls.ToolButton {
+                            visible: root._tileDialogSelectedCell >= 0
+                            icon.name: "edit-clear"
+                            Controls.ToolTip.text: qsTr("Clear this cell")
+                            Controls.ToolTip.visible: hovered
+                            Controls.ToolTip.delay: 500
+                            onClicked: root.setTileDialogClass(root._tileDialogSelectedCell, "")
+                        }
+                    }
+                }
+            }
+        }
+
+        footer: Controls.DialogButtonBox {
+            Controls.Button {
+                text: qsTr("Cancel")
+                onClicked: tileDialog.reject()
+            }
+            Controls.Button {
+                text: root._tileEditIndex >= 0 ? qsTr("Save") : qsTr("Add tile")
+                highlighted: true
+                onClicked: root.acceptTileDialog()
+            }
+        }
+    }
+
 
     // ── lifecycle ─────────────────────────────────────────────────────────────
     Component.onCompleted: {
@@ -351,10 +690,15 @@ Item {
             var tiles = data.tiles || []
             for (var j = 0; j < tiles.length; j++) {
                 var t = tiles[j]
+                var rawClasses = (t.classes && typeof t.classes.length === "number")
+                    ? t.classes
+                    : [t.classLeft || "", t.classRight || ""]
+                var layoutId = t.layout || ((t.orientation === "vertical") ? "rows2" : "cols2")
+                layoutId = tileLayoutById(layoutId).id
                 tileModel.append({
                     rowId:         _nextRowUid++,
-                    classLeft:     t.classLeft     || "",
-                    classRight:    t.classRight    || "",
+                    layout:        layoutId,
+                    classesJson:   JSON.stringify(normalizeTileClasses(layoutId, rawClasses)),
                     shortcut:      t.shortcut      || "",
                     splitPercent:  t.splitPercent  !== undefined ? t.splitPercent  : 50,
                     widthPercent:  t.widthPercent  !== undefined ? t.widthPercent  : 100,
@@ -364,7 +708,6 @@ Item {
                     allDesktops:   t.allDesktops   !== undefined ? t.allDesktops   : false,
                     autoHide:      t.autoHide      !== undefined ? t.autoHide      : false,
                     direction:     t.direction     || "top",
-                    orientation:   t.orientation   || "horizontal",
                     animationStyle: t.animationStyle || "Smooth",
                     animationDuration: t.animationDuration !== undefined ? t.animationDuration : 250
                 })
@@ -515,17 +858,137 @@ Item {
         return false
     }
 
-    // ── tile pair helpers ────────────────────────────────────────────────────
-    function addTile() {
+    // ── tile layout helpers ──────────────────────────────────────────────────
+    function tileLayoutById(id) {
+        for (var i = 0; i < tileLayouts.length; i++) {
+            if (tileLayouts[i].id === id)
+                return tileLayouts[i]
+        }
+        // Preserve legacy vertical pairs when no known layout matches.
+        return (id === "rows2") ? tileLayouts[3] : tileLayouts[1]
+    }
+
+    function tileLayoutCells(id) {
+        return tileLayoutById(id).cells
+    }
+
+    function parseTileClasses(jsonText) {
+        try {
+            var parsed = JSON.parse(String(jsonText || "[]"))
+            return (parsed && typeof parsed.length === "number") ? parsed : []
+        } catch (e) {
+            return []
+        }
+    }
+
+    function normalizeTileClasses(id, classes) {
+        var cells = tileLayoutCells(id)
+        var arr = []
+        if (classes && typeof classes.length === "number") {
+            for (var j = 0; j < classes.length; j++)
+                arr.push(classes[j])
+        }
+        var out = []
+        for (var i = 0; i < cells.length; i++) {
+            var value = (i < arr.length && arr[i] !== undefined && arr[i] !== null)
+                ? String(arr[i]).trim() : ""
+            out.push(value)
+        }
+        return out
+    }
+
+    function tileCellAt(x, y) {
+        var cells = tileLayoutCells(_tileDialogLayout)
+        var w = layoutPreviewCanvas.width
+        var h = layoutPreviewCanvas.height
+        if (w <= 0 || h <= 0)
+            return -1
+        for (var i = 0; i < cells.length; i++) {
+            var c = cells[i]
+            var cx = c[0] * w, cy = c[1] * h
+            var cw = c[2] * w, ch = c[3] * h
+            if (x >= cx && x <= cx + cw && y >= cy && y <= cy + ch)
+                return i
+        }
+        return -1
+    }
+
+    function selectTileDialogCell(idx) {
+        _tileDialogSelectedCell = idx
+        if (typeof cellClassCombo !== "undefined" && cellClassCombo) {
+            cellClassCombo.editText = idx >= 0 ? (_tileDialogClasses[idx] || "") : ""
+        }
+    }
+
+    function setTileDialogClass(cell, cls) {
+        if (cell < 0 || cell >= _tileDialogClasses.length)
+            return
+        var arr = _tileDialogClasses.slice()
+        arr[cell] = String(cls || "").trim()
+        _tileDialogClasses = arr
+        if (_tileDialogSelectedCell === cell && typeof cellClassCombo !== "undefined" && cellClassCombo)
+            cellClassCombo.editText = arr[cell]
+    }
+
+    function selectTileLayout(id) {
+        var layoutId = tileLayoutById(id).id
+        var arr = normalizeTileClasses(layoutId, _tileDialogClasses)
+        _tileDialogLayout = layoutId
+        _tileDialogClasses = arr
+        selectTileDialogCell(-1)
+    }
+
+    function openTileDialog(idx) {
+        _tileEditIndex = idx
+        if (idx >= 0) {
+            var t = tileModel.get(idx)
+            var layoutId = (t && t.layout) ? tileLayoutById(t.layout).id : "cols2"
+            _tileDialogLayout = layoutId
+            _tileDialogClasses = normalizeTileClasses(
+                layoutId, parseTileClasses(t ? t.classesJson : "[]"))
+        } else {
+            _tileDialogLayout = "cols2"
+            _tileDialogClasses = normalizeTileClasses("cols2", [])
+        }
+        _tileDragging = false
+        _tileDragClass = ""
+        _tileDragHoverCell = -1
+        selectTileDialogCell(-1)
+        tileDialog.open()
+    }
+
+    function addTileWithLayout(layoutId, classes) {
+        var id = tileLayoutById(layoutId).id
         tileModel.append({
             rowId: _nextRowUid++,
-            classLeft: "", classRight: "", shortcut: "",
+            layout: id,
+            classesJson: JSON.stringify(normalizeTileClasses(id, classes)),
+            shortcut: "",
             splitPercent: 50, widthPercent: 100, heightPercent: 100,
             screenTarget: 0, opacity: 100,
             allDesktops: false, autoHide: false,
-            direction: "top", orientation: "horizontal", animationStyle: "Smooth", animationDuration: 250
+            direction: "top", animationStyle: "Smooth", animationDuration: 250
         })
         dirty = true
+    }
+
+    function editTile(idx, layoutId, classes) {
+        var id = tileLayoutById(layoutId).id
+        tileModel.set(idx, {
+            layout: id,
+            classesJson: JSON.stringify(normalizeTileClasses(id, classes))
+        })
+        dirty = true
+    }
+
+    function acceptTileDialog() {
+        var layoutId = tileLayoutById(_tileDialogLayout).id
+        var classes = normalizeTileClasses(layoutId, _tileDialogClasses)
+        if (_tileEditIndex >= 0)
+            editTile(_tileEditIndex, layoutId, classes)
+        else
+            addTileWithLayout(layoutId, classes)
+        tileDialog.close()
     }
 
     function removeTile(idx) {
@@ -574,9 +1037,10 @@ Item {
         var tiles = []
         for (var j = 0; j < tileModel.count; j++) {
             var t = tileModel.get(j)
+            var layoutId = tileLayoutById(t.layout || "cols2").id
             tiles.push({
-                classLeft:     t.classLeft,
-                classRight:    t.classRight,
+                layout:        layoutId,
+                classes:       normalizeTileClasses(layoutId, parseTileClasses(t.classesJson)),
                 shortcut:      t.shortcut,
                 splitPercent:  t.splitPercent,
                 widthPercent:  t.widthPercent,
@@ -586,7 +1050,6 @@ Item {
                 allDesktops:   t.allDesktops,
                 autoHide:      t.autoHide,
                 direction:     t.direction,
-                orientation:   t.orientation,
                 animationStyle: t.animationStyle,
                 animationDuration: t.animationDuration
             })
@@ -1416,10 +1879,9 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: Kirigami.Units.smallSpacing
-                        Controls.Label { text: "#";                    font.bold: true; Layout.preferredWidth: 20 }
-                        Controls.Label { text: qsTr("Left window");    font.bold: true; Layout.fillWidth: true }
-                        Controls.Label { text: qsTr("Right window");   font.bold: true; Layout.fillWidth: true }
-                        Controls.Label { text: qsTr("Shortcut");       font.bold: true; Layout.preferredWidth: 140 }
+                        Controls.Label { text: "#";         font.bold: true; Layout.preferredWidth: 20 }
+                        Controls.Label { text: qsTr("Layout");   font.bold: true; Layout.fillWidth: true }
+                        Controls.Label { text: qsTr("Shortcut"); font.bold: true; Layout.preferredWidth: 140 }
                         Item { Layout.preferredWidth: 30 }
                     }
                     Kirigami.Separator { Layout.fillWidth: true }
@@ -1429,16 +1891,13 @@ Item {
                         delegate: Column {
                             id: tileRow
                             property int tileIdx: index
-                            property string savedClassLeft:  ""
-                            property string savedClassRight: ""
-                            Component.onCompleted: {
-                                savedClassLeft  = model.classLeft
-                                savedClassRight = model.classRight
-                            }
+                            property string layoutId: model.layout || "cols2"
+                            property var rowClasses: normalizeTileClasses(
+                                model.layout || "cols2", parseTileClasses(model.classesJson))
 
                             width: parent.width
 
-                            // Row 1: which windows + shortcut
+                            // Row 1: layout preview + edit + shortcut + remove
                             RowLayout {
                                 width: parent.width
                                 spacing: Kirigami.Units.smallSpacing
@@ -1448,111 +1907,58 @@ Item {
                                     Layout.preferredWidth: 20
                                 }
 
-                                Controls.ComboBox {
-                                    id: classLeftCombo
-                                    Layout.fillWidth: true
-                                    editable: true
-                                    model: windowClassModel
-                                    textRole: "cls"
+                                Item {
+                                    id: tilePreview
+                                    Layout.preferredWidth: 190
+                                    Layout.preferredHeight: 64
 
-                                    Component.onCompleted: editText = tileRow.savedClassLeft
-                                    Connections {
-                                        target: windowClassModel
-                                        function onCountChanged() {
-                                            classLeftCombo.editText = tileRow.savedClassLeft
-                                        }
-                                    }
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        color: "transparent"
+                                        border.width: 1
+                                        border.color: Kirigami.Theme.disabledTextColor
+                                        radius: 4
 
-                                    delegate: Controls.ItemDelegate {
-                                        width: classLeftCombo.popup.width
-                                        highlighted: classLeftCombo.highlightedIndex === index
-                                        contentItem: ColumnLayout {
-                                            spacing: 1
-                                            Controls.Label {
-                                                text: model.cls
-                                                font.family: "monospace"
-                                                Layout.fillWidth: true
-                                                elide: Text.ElideRight
+                                        Repeater {
+                                            model: root.tileLayoutCells(tileRow.layoutId)
+                                            delegate: Rectangle {
+                                                x: modelData[0] * tilePreview.width + 3
+                                                y: modelData[1] * tilePreview.height + 3
+                                                width: Math.max(2, modelData[2] * tilePreview.width - 6)
+                                                height: Math.max(2, modelData[3] * tilePreview.height - 6)
+                                                radius: 2
+                                                color: Kirigami.Theme.alternateBackgroundColor
+                                                border.width: 1
+                                                border.color: Kirigami.Theme.disabledTextColor
+                                                Controls.Label {
+                                                    anchors.fill: parent
+                                                    anchors.margins: 2
+                                                    horizontalAlignment: Text.AlignHCenter
+                                                    verticalAlignment: Text.AlignVCenter
+                                                    text: tileRow.rowClasses[index] || ""
+                                                    color: Kirigami.Theme.textColor
+                                                    elide: Text.ElideRight
+                                                    font.family: "monospace"
+                                                    font.pointSize: 7
+                                                }
                                             }
-                                            Controls.Label {
-                                                text: model.title
-                                                color: Kirigami.Theme.disabledTextColor
-                                                Layout.fillWidth: true
-                                                visible: model.title !== ""
-                                                elide: Text.ElideRight
-                                            }
                                         }
                                     }
 
-                                    onActivated: function(comboIdx) {
-                                        var cls = windowClassModel.get(comboIdx).cls
-                                        tileRow.savedClassLeft = cls
-                                        editText = cls
-                                        tileModel.set(tileRow.tileIdx, { classLeft: cls })
-                                        dirty = true
-                                    }
-
-                                    onActiveFocusChanged: {
-                                        if (!activeFocus) {
-                                            tileRow.savedClassLeft = editText
-                                            tileModel.set(tileRow.tileIdx, { classLeft: editText })
-                                            dirty = true
-                                        }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.openTileDialog(tileRow.tileIdx)
                                     }
                                 }
 
-                                Controls.ComboBox {
-                                    id: classRightCombo
-                                    Layout.fillWidth: true
-                                    editable: true
-                                    model: windowClassModel
-                                    textRole: "cls"
-
-                                    Component.onCompleted: editText = tileRow.savedClassRight
-                                    Connections {
-                                        target: windowClassModel
-                                        function onCountChanged() {
-                                            classRightCombo.editText = tileRow.savedClassRight
-                                        }
-                                    }
-
-                                    delegate: Controls.ItemDelegate {
-                                        width: classRightCombo.popup.width
-                                        highlighted: classRightCombo.highlightedIndex === index
-                                        contentItem: ColumnLayout {
-                                            spacing: 1
-                                            Controls.Label {
-                                                text: model.cls
-                                                font.family: "monospace"
-                                                Layout.fillWidth: true
-                                                elide: Text.ElideRight
-                                            }
-                                            Controls.Label {
-                                                text: model.title
-                                                color: Kirigami.Theme.disabledTextColor
-                                                Layout.fillWidth: true
-                                                visible: model.title !== ""
-                                                elide: Text.ElideRight
-                                            }
-                                        }
-                                    }
-
-                                    onActivated: function(comboIdx) {
-                                        var cls = windowClassModel.get(comboIdx).cls
-                                        tileRow.savedClassRight = cls
-                                        editText = cls
-                                        tileModel.set(tileRow.tileIdx, { classRight: cls })
-                                        dirty = true
-                                    }
-
-                                    onActiveFocusChanged: {
-                                        if (!activeFocus) {
-                                            tileRow.savedClassRight = editText
-                                            tileModel.set(tileRow.tileIdx, { classRight: editText })
-                                            dirty = true
-                                        }
-                                    }
+                                Controls.Button {
+                                    text: qsTr("Edit layout")
+                                    icon.name: "document-edit"
+                                    onClicked: root.openTileDialog(tileRow.tileIdx)
                                 }
+
+                                Item { Layout.fillWidth: true }
 
                                 KQuickControls.KeySequenceItem {
                                     Layout.preferredWidth: 140
@@ -1568,7 +1974,7 @@ Item {
                                 Controls.ToolButton {
                                     Layout.preferredWidth: 30
                                     icon.name: "list-remove"
-                                    Controls.ToolTip.text: qsTr("Remove this tile pair")
+                                    Controls.ToolTip.text: qsTr("Remove this tile layout")
                                     Controls.ToolTip.visible: hovered
                                     Controls.ToolTip.delay: 500
                                     onClicked: removeTile(tileRow.tileIdx)
@@ -1583,11 +1989,13 @@ Item {
                                 Item { Layout.preferredWidth: 20 }
 
                                 Controls.Label {
+                                    visible: tileRow.layoutId === "cols2" || tileRow.layoutId === "rows2"
                                     text: qsTr("Split")
                                     Layout.alignment: Qt.AlignVCenter
                                 }
 
                                 Controls.SpinBox {
+                                    visible: tileRow.layoutId === "cols2" || tileRow.layoutId === "rows2"
                                     Layout.preferredWidth: 90
                                     from: 10; to: 90; stepSize: 5
                                     value: model.splitPercent
@@ -1652,20 +2060,6 @@ Item {
                                     }
                                     onActivated: function(idx) {
                                         tileModel.set(tileRow.tileIdx, { direction: root.directionValues[idx] })
-                                        dirty = true
-                                    }
-                                }
-
-                                Controls.ComboBox {
-                                    Layout.preferredWidth: 190
-                                    model: root.orientationLabels
-                                    currentIndex: {
-                                        var row = tileModel.get(tileRow.tileIdx)
-                                        var idx = root.orientationValues.indexOf(row ? (row.orientation || "horizontal") : "horizontal")
-                                        return idx >= 0 ? idx : 0
-                                    }
-                                    onActivated: function(idx) {
-                                        tileModel.set(tileRow.tileIdx, { orientation: root.orientationValues[idx] })
                                         dirty = true
                                     }
                                 }
@@ -1750,7 +2144,7 @@ Item {
                     Controls.Label {
                         visible: tileModel.count === 0
                         Layout.fillWidth: true
-                        text: qsTr("No tile pairs configured — click Add tile pair to show two apps side by side.")
+                        text: qsTr("No tile layouts configured — click Add tile layout to pick a layout and drag apps into its cells.")
                         horizontalAlignment: Text.AlignHCenter
                         color: Kirigami.Theme.disabledTextColor
                         padding: Kirigami.Units.largeSpacing
@@ -1763,8 +2157,8 @@ Item {
                         Layout.topMargin: Kirigami.Units.smallSpacing
                         Layout.bottomMargin: Kirigami.Units.smallSpacing
                         icon.name: "list-add"
-                        text: qsTr("Add tile pair")
-                        onClicked: addTile()
+                        text: qsTr("Add tile layout")
+                        onClicked: root.openTileDialog(-1)
                     }
                     } // end Tile pairs tab
                     ColumnLayout {
