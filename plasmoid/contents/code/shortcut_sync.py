@@ -525,6 +525,12 @@ def apply_shortcut(action, description, shortcut, component="kwin",
                 conflict_plan[ident] = entry
             entry["remove"].add(int(key))
 
+    # Preflight every read needed to clear conflicts BEFORE rewriting any
+    # owner: a transient query failure must not leave earlier owners cleared
+    # while later ones stay bound.
+    if not ok:
+        return False
+    clearing = []
     for entry in conflict_plan.values():
         owner = entry["owner"]
         remove_keys = entry["remove"]
@@ -535,8 +541,7 @@ def apply_shortcut(action, description, shortcut, component="kwin",
         if configured is None:
             print("shortcut_sync: cannot read configured keys of %s"
                   % owner["action"], file=sys.stderr)
-            ok = False
-            continue
+            return False
         # Keep both the configured/current keys and the live active keys
         # minus the conflicting ones, so an inactive configured shortcut is
         # not dropped by the rewrite.
@@ -552,9 +557,12 @@ def apply_shortcut(action, description, shortcut, component="kwin",
                     continue
                 seen.add(k)
                 remaining.append(k)
+        clearing.append((owner, remaining))
+
+    for owner, remaining in clearing:
         # Reassigning means the confirmed conflicting keys now belong to this
         # action, including another Dropdown Any action the dialog listed.
-        # Failures still clear the remaining owners and report False at the end.
+        # Write failures still clear the remaining owners and report False.
         if _set_shortcut(
             component=owner["component"],
             action=owner["action"],
