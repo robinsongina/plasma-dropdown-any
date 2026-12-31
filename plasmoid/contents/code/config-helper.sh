@@ -217,16 +217,36 @@ dock_duration_ms = to_int(kread("dockDurationMs", "250"), 250)
 temp_slot_animation_style    = kread("tempSlotAnimationStyle",    "Smooth")
 temp_slot_animation_duration = to_int(kread("tempSlotAnimationDuration", "250"), 250)
 
-# Tile pairs: always new-format (no legacy data predates this feature).
+# Tile layouts: layout id + JSON array of window classes. Legacy 2-window
+# tile pairs (no tileLayout key) migrate to cols2/rows2 preserving split.
 tile_count_str = kread("tileCount", "0")
 tile_count = int(tile_count_str) if tile_count_str.lstrip("-").isdigit() else 0
 
 tiles = []
 for i in range(1, tile_count + 1):
     n = str(i)
+    cls_l = kread(f"tileClassLeft{n}")
+    cls_r = kread(f"tileClassRight{n}")
+    orientation = kread(f"tileOrientation{n}", "horizontal")
+    layout = kread(f"tileLayout{n}", "").strip()
+    classes = []
+    raw_classes = kread(f"tileClasses{n}", "")
+    if raw_classes:
+        try:
+            parsed = json.loads(raw_classes)
+            if isinstance(parsed, list):
+                classes = [str(c) for c in parsed]
+        except (ValueError, TypeError):
+            classes = []
+    if not layout:
+        if cls_l or cls_r:
+            layout = "rows2" if orientation == "vertical" else "cols2"
+            classes = [cls_l, cls_r]
     tiles.append({
-        "classLeft":     kread(f"tileClassLeft{n}"),
-        "classRight":    kread(f"tileClassRight{n}"),
+        "layout":        layout,
+        "classes":       classes,
+        "classLeft":     cls_l,
+        "classRight":    cls_r,
         "shortcut":      kread(f"tileShortcut{n}"),
         "splitPercent":  to_int(kread(f"tileSplitPercent{n}",  "50"),  50),
         "widthPercent":  to_int(kread(f"tileWidthPercent{n}",  "100"), 100),
@@ -236,7 +256,7 @@ for i in range(1, tile_count + 1):
         "allDesktops":   kread(f"tileAllDesktops{n}", "false") == "true",
         "autoHide":      kread(f"tileAutoHide{n}",    "false") == "true",
         "direction":     kread(f"tileDirection{n}",   "top"),
-        "orientation":   kread(f"tileOrientation{n}", "horizontal"),
+        "orientation":   orientation,
         "animationStyle": kread(f"tileAnimationStyle{n}", "Smooth"),
         "animationDuration": to_int(kread(f"tileAnimationDuration{n}", "250"), 250),
     })
@@ -403,8 +423,10 @@ for i, slot in enumerate(slots, 1):
         sync_entries.append((action, description, sc))
 for i, tile in enumerate(data.get("tiles", []), 1):
     n = str(i)
-    cls_l = tile.get("classLeft", "")
-    cls_r = tile.get("classRight", "")
+    classes = tile.get("classes")
+    if not isinstance(classes, list):
+        classes = [tile.get("classLeft", ""), tile.get("classRight", "")]
+    names = [str(c) for c in classes if str(c).strip()]
     sc = tile.get("shortcut", "")
     old_l, old_r = old_tile_classes.get(n, ("", ""))
     old_sc = old_tiles.get(n, "")
@@ -415,11 +437,11 @@ for i, tile in enumerate(data.get("tiles", []), 1):
                                  f"Dropdown tile: {old_l or '—'} | {old_r or '—'}",
                                  ""))
         continue
-    if not (cls_l or cls_r):
+    if not names:
         continue
+    desc = "Dropdown tile: " + " | ".join(names)
     if not old_has or sc != old_sc:
-        sync_entries.append((f"DropdownTile-{n}",
-                             f"Dropdown tile: {cls_l or '—'} | {cls_r or '—'}", sc))
+        sync_entries.append((f"DropdownTile-{n}", desc, sc))
 
 # Push the bindings into the running KGlobalAccel daemon BEFORE writing any
 # config file: writing files alone leaves the daemon on its cached values,
@@ -564,7 +586,11 @@ for i in range(count + 1, 21):
             capture_output=True
         )
 
-# ── Tile pairs ──────────────────────────────────────────────────────────────
+# ── Tile layouts ───────────────────────────────────────────────────────────
+TILE_LAYOUT_CELL_COUNTS = {
+    "full": 1, "cols2": 2, "cols3": 3, "rows2": 2, "focus": 3,
+    "cols4": 4, "grid2x2": 4, "fillSide": 2, "grid4x2": 8,
+}
 tiles      = data.get("tiles", [])
 tile_count = len(tiles)
 
@@ -573,9 +599,22 @@ kwrite("--file", "kwinrc", "--group", kwin_group,
 
 for i, tile in enumerate(tiles, 1):
     n          = str(i)
-    cls_l      = tile.get("classLeft", "")
-    cls_r      = tile.get("classRight", "")
     sc         = tile.get("shortcut", "")
+    orientation = tile.get("orientation", "horizontal") or "horizontal"
+    layout     = tile.get("layout", "") or (
+        "rows2" if orientation == "vertical" else "cols2")
+    if layout not in TILE_LAYOUT_CELL_COUNTS:
+        layout = "cols2"
+    classes = tile.get("classes")
+    if not isinstance(classes, list):
+        classes = [tile.get("classLeft", ""), tile.get("classRight", "")]
+    cell_count = TILE_LAYOUT_CELL_COUNTS[layout]
+    classes = [str(classes[k]) if k < len(classes) and classes[k] is not None else ""
+               for k in range(cell_count)]
+    names = [c.strip() for c in classes if c.strip()]
+    cls_l      = classes[0] if cell_count > 0 else ""
+    cls_r      = classes[1] if cell_count > 1 else ""
+    orientation = "vertical" if layout == "rows2" else "horizontal"
     split_pct  = str(tile.get("splitPercent",  50))
     w_pct      = str(tile.get("widthPercent",  100))
     h_pct      = str(tile.get("heightPercent", 100))
@@ -584,10 +623,11 @@ for i, tile in enumerate(tiles, 1):
     all_d      = "true" if tile.get("allDesktops", False) else "false"
     auto_h     = "true" if tile.get("autoHide",    False) else "false"
     direction  = tile.get("direction", "top") or "top"
-    orientation = tile.get("orientation", "horizontal") or "horizontal"
     anim_style = tile.get("animationStyle", "Smooth") or "Smooth"
     anim_duration = str(tile.get("animationDuration", 250))
 
+    kwrite("--file", "kwinrc", "--group", kwin_group, "--key", f"tileLayout{n}", layout)
+    kwrite("--file", "kwinrc", "--group", kwin_group, "--key", f"tileClasses{n}", json.dumps(classes))
     kwrite("--file", "kwinrc", "--group", kwin_group, "--key", f"tileClassLeft{n}", cls_l)
     kwrite("--file", "kwinrc", "--group", kwin_group, "--key", f"tileClassRight{n}", cls_r)
     kwrite("--file", "kwinrc", "--group", kwin_group, "--key", f"tileShortcut{n}", sc)
@@ -605,16 +645,17 @@ for i, tile in enumerate(tiles, 1):
     kwrite("--file", "kwinrc", "--group", kwin_group, "--key", f"tileAnimationStyle{n}", anim_style)
     kwrite("--file", "kwinrc", "--group", kwin_group, "--key", f"tileAnimationDuration{n}", anim_duration)
 
-    # Shortcut is keyed by pair index, not class (a pair has two classes).
-    if (cls_l or cls_r) and sc:
+    # Shortcut is keyed by tile index, not class (a layout has N classes).
+    if names and sc:
         kwrite("--file", "kglobalshortcutsrc", "--group", "kwin",
                "--key", f"DropdownTile-{n}",
-               f"{sc},none,Dropdown tile: {cls_l or '—'} | {cls_r or '—'}")
+               f"{sc},none,Dropdown tile: {' | '.join(names)}")
 
 # Delete stale tile entries beyond the current tile count
 for i in range(tile_count + 1, 21):
     n = str(i)
-    for key in ["tileClassLeft", "tileClassRight", "tileShortcut", "tileSplitPercent",
+    for key in ["tileLayout", "tileClasses", "tileClassLeft", "tileClassRight",
+                "tileShortcut", "tileSplitPercent",
                 "tileWidthPercent", "tileHeightPercent", "tileScreenTarget", "tileOpacity",
                 "tileAllDesktops", "tileAutoHide", "tileDirection", "tileOrientation",
                 "tileAnimationStyle", "tileAnimationDuration"]:
@@ -643,8 +684,11 @@ for slot in slots:
 for tile in tiles:
     tile_style = tile.get("animationStyle", "Smooth") or "Smooth"
     tile_duration = tile.get("animationDuration", 250)
-    for key in ("classLeft", "classRight"):
-        cls = tile.get(key, "").strip()
+    classes = tile.get("classes")
+    if not isinstance(classes, list):
+        classes = [tile.get("classLeft", ""), tile.get("classRight", "")]
+    for cls in classes:
+        cls = str(cls).strip()
         if cls and cls not in managed_classes:
             managed_classes[cls] = (tile_style, tile_duration)
 

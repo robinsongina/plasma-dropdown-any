@@ -117,22 +117,83 @@
         win.frameGeometry = { x: pos.x, y: pos.y, width: w, height: h };
     }
 
-    // Positions two windows as a tile pair inside a widthPct×heightPct box
-    // anchored per direction (same rule as applyDropdownGeometry). orientation
-    // "horizontal" (default) splits that box's width — winLeft | winRight,
-    // left-to-right. orientation "vertical" splits its height instead —
-    // winLeft on top, winRight on bottom. Either way splitPct is winLeft's
-    // share, and if only one of the two is present it takes the full box
-    // instead — the other slot just isn't there yet, not an error.
+    // ── Tile layout templates ────────────────────────────────────────────────
+    // Each cell is [x, y, width, height] as fractions of the tile box. Must
+    // match TILE_LAYOUTS in plasmoid/contents/ui/ConfigEditor.qml and the
+    // layout ids accepted by config-helper.sh.
+    var TILE_LAYOUTS = {
+        full:     [[0, 0, 1, 1]],
+        cols2:    [[0, 0, 0.5, 1], [0.5, 0, 0.5, 1]],
+        cols3:    [
+            [0, 0, 1 / 3, 1], [1 / 3, 0, 1 / 3, 1], [2 / 3, 0, 1 / 3, 1],
+        ],
+        rows2:    [[0, 0, 1, 0.5], [0, 0.5, 1, 0.5]],
+        focus:    [
+            [0, 0, 0.25, 1], [0.25, 0, 0.5, 1], [0.75, 0, 0.25, 1],
+        ],
+        cols4:    [
+            [0, 0, 0.25, 1], [0.25, 0, 0.25, 1],
+            [0.5, 0, 0.25, 1], [0.75, 0, 0.25, 1],
+        ],
+        grid2x2:  [
+            [0, 0, 0.5, 0.5], [0.5, 0, 0.5, 0.5],
+            [0, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5],
+        ],
+        fillSide: [[0, 0, 0.75, 1], [0.75, 0, 0.25, 1]],
+        grid4x2:  [
+            [0, 0, 0.25, 0.5], [0.25, 0, 0.25, 0.5],
+            [0.5, 0, 0.25, 0.5], [0.75, 0, 0.25, 0.5],
+            [0, 0.5, 0.25, 0.5], [0.25, 0.5, 0.25, 0.5],
+            [0.5, 0.5, 0.25, 0.5], [0.75, 0.5, 0.25, 0.5],
+        ],
+    };
+
+    function tileLayoutCells(layout, splitPct) {
+        var split = splitPct > 0 && splitPct < 1 ? splitPct : 0.5;
+        if (layout === "cols2") {
+            return [[0, 0, split, 1], [split, 0, 1 - split, 1]];
+        }
+        if (layout === "rows2") {
+            return [[0, 0, 1, split], [0, split, 1, 1 - split]];
+        }
+        return TILE_LAYOUTS[layout] || TILE_LAYOUTS.cols2;
+    }
+
+    function tileLayoutCellCount(layout) {
+        return tileLayoutCells(layout, 0.5).length;
+    }
+
+    function tileWindows(tile) {
+        return tile.classes.map(function (cls) {
+            return cls ? findByClass(cls) : null;
+        });
+    }
+
+    function tileLabel(tile) {
+        var names = tile.classes.filter(function (cls) {
+            return cls;
+        });
+        return names.length ? names.join(" | ") : "—";
+    }
+
+    function tileHasDockedClass(tile) {
+        return tile.classes.some(function (cls) {
+            return cls && isDockedClass(cls);
+        });
+    }
+
+    // Positions all configured windows of a tile layout inside a
+    // widthPct×heightPct box anchored per direction. With a single present
+    // window it takes the whole box (same fallback as the old pair); with
+    // several, each window fills its template cell.
     function applyTileGeometry(
-        winLeft,
-        winRight,
+        wins,
+        layout,
         splitPct,
         widthPct,
         heightPct,
         screenTarget,
         direction,
-        orientation,
     ) {
         var screen = resolveScreen(screenTarget);
         var area = workspace.clientArea(
@@ -143,42 +204,34 @@
         var w = Math.round(area.width * widthPct);
         var h = Math.round(area.height * heightPct);
         var pos = anchoredPosition(area, w, h, direction);
-        var x = pos.x,
-            y = pos.y;
-
-        if (orientation === "vertical") {
-            var topH = Math.round(h * splitPct);
-            var botH = h - topH;
-            if (winLeft && winRight) {
-                winLeft.frameGeometry = { x: x, y: y, width: w, height: topH };
-                winRight.frameGeometry = {
-                    x: x,
-                    y: y + topH,
-                    width: w,
-                    height: botH,
-                };
-            } else if (winLeft) {
-                winLeft.frameGeometry = { x: x, y: y, width: w, height: h };
-            } else if (winRight) {
-                winRight.frameGeometry = { x: x, y: y, width: w, height: h };
-            }
-            return;
-        }
-
-        if (winLeft && winRight) {
-            var leftW = Math.round(w * splitPct);
-            var rightW = w - leftW;
-            winLeft.frameGeometry = { x: x, y: y, width: leftW, height: h };
-            winRight.frameGeometry = {
-                x: x + leftW,
-                y: y,
-                width: rightW,
+        var present = wins.filter(function (win) {
+            return !!win;
+        });
+        if (present.length === 0) return;
+        if (present.length === 1) {
+            present[0].frameGeometry = {
+                x: pos.x,
+                y: pos.y,
+                width: w,
                 height: h,
             };
-        } else if (winLeft) {
-            winLeft.frameGeometry = { x: x, y: y, width: w, height: h };
-        } else if (winRight) {
-            winRight.frameGeometry = { x: x, y: y, width: w, height: h };
+            return;
+        }
+        var cells = tileLayoutCells(layout, splitPct);
+        for (var i = 0; i < wins.length; i++) {
+            var win = wins[i];
+            var cell = cells[i];
+            if (!win || !cell) continue;
+            var x = pos.x + Math.round(w * cell[0]);
+            var y = pos.y + Math.round(h * cell[1]);
+            var right = pos.x + Math.round(w * (cell[0] + cell[2]));
+            var bottom = pos.y + Math.round(h * (cell[1] + cell[3]));
+            win.frameGeometry = {
+                x: x,
+                y: y,
+                width: Math.max(1, right - x),
+                height: Math.max(1, bottom - y),
+            };
         }
     }
 
@@ -255,7 +308,7 @@
     // ── Tile pair config (mutable) ────────────────────────────────────────────
     //
     // Populated during shortcut registration, same pattern as slotConfig.
-    var tileConfig = {}; // pairId → { idx, classLeft, classRight, splitPct, heightPct, screenTarget, opacity, allDesktops, autoHide, direction }
+    var tileConfig = {}; // pairId → { idx, layout, classes[], splitPct, widthPct, heightPct, screenTarget, opacity, allDesktops, autoHide, direction, ... }
 
     // ── Hide helper ───────────────────────────────────────────────────────────
 
@@ -441,23 +494,24 @@
         );
     }
 
-    // Hides both windows of a tile pair together, same direction, same
-    // off-screen-push logic as hideWindow (past the full screen union).
+    // Hides all present windows of a tile layout together, same direction,
+    // same off-screen-push logic as hideWindow (past the full screen union).
     function hideTile(pairId) {
         if (hiddenTiles[pairId] !== undefined) return;
         var tile = tileConfig[pairId];
         if (!tile) return;
         var direction = tile.direction || "top";
 
-        var winLeft = tile.classLeft ? findByClass(tile.classLeft) : null;
-        var winRight = tile.classRight ? findByClass(tile.classRight) : null;
-        if (!winLeft && !winRight) return;
+        var wins = tileWindows(tile);
+        var present = wins.filter(function (win) {
+            return !!win;
+        });
+        if (present.length === 0) return;
 
         hiddenTiles[pairId] = true;
 
         var bounds = virtualScreenBounds();
-        [winLeft, winRight].forEach((win) => {
-            if (!win) return;
+        present.forEach((win) => {
             win.skipTaskbar = true;
             win.skipPager = true;
             win.skipSwitcher = true;
@@ -666,31 +720,33 @@
         var tile = tileConfig[pairId];
         if (!tile) return;
 
-        var winLeft = tile.classLeft ? findByClass(tile.classLeft) : null;
-        var winRight = tile.classRight ? findByClass(tile.classRight) : null;
-
-        if (!winLeft && !winRight) {
-            dbg(shortcut + " → tile " + pairId + "\nNeither window found");
+        var wins = tileWindows(tile);
+        var present = wins.filter(function (win) {
+            return !!win;
+        });
+        if (present.length === 0) {
+            dbg(shortcut + " → tile " + pairId + "\nNo configured window found");
             return;
         }
 
         lastActivated = { type: "tile", id: pairId };
 
-        // Precedence gate (dockit B4): a docked window in the pair means the
-        // tile toggle must not touch either half (design §6.2).
-        if (isDockedClass(tile.classLeft) || isDockedClass(tile.classRight)) {
+        // Precedence gate (dockit B4): a docked window in the layout means the
+        // tile toggle must not touch any cell (design §6.2).
+        if (tileHasDockedClass(tile)) {
             dbg(
                 shortcut +
                     " → tile " +
                     pairId +
-                    "\nDocked window in pair — tile toggle skipped (dock owns it)",
+                    "\nDocked window in layout — tile toggle skipped (dock owns it)",
             );
             return;
         }
 
         var isHidden = hiddenTiles[pairId] !== undefined;
-        var anyActive =
-            (winLeft && winLeft.active) || (winRight && winRight.active);
+        var anyActive = wins.some(function (win) {
+            return win && win.active;
+        });
 
         // ── Hide ──────────────────────────────────────────────────────────────
         if (!isHidden && anyActive) {
@@ -701,8 +757,7 @@
         // ── Show ──────────────────────────────────────────────────────────────
         if (isHidden) delete hiddenTiles[pairId];
 
-        [winLeft, winRight].forEach((win) => {
-            if (!win) return;
+        present.forEach((win) => {
             win.keepAbove = true;
             win.skipTaskbar = true;
             win.skipPager = true;
@@ -711,18 +766,16 @@
         });
 
         applyTileGeometry(
-            winLeft,
-            winRight,
+            wins,
+            tile.layout,
             tile.splitPct,
             tile.widthPct,
             tile.heightPct,
             tile.screenTarget,
             tile.direction,
-            tile.orientation,
         );
 
-        [winLeft, winRight].forEach((win) => {
-            if (!win) return;
+        present.forEach((win) => {
             win.onAllDesktops = tile.allDesktops;
             win.opacity = tile.opacity / 100.0;
             win.skipTaskbar = false;
@@ -730,16 +783,14 @@
             win.skipSwitcher = false;
         });
 
-        workspace.activeWindow = winLeft || winRight;
+        workspace.activeWindow = present[0];
 
         dbg(
             shortcut +
                 " → tile " +
                 pairId +
                 " [" +
-                (tile.classLeft || "—") +
-                " | " +
-                (tile.classRight || "—") +
+                tileLabel(tile) +
                 "]" +
                 "\nAction: shown (slide-in)",
         );
@@ -942,9 +993,9 @@
     // ── Tile pair registration ────────────────────────────────────────────────
     var tilesRegistered = 0;
     for (var t = 1; t <= 10; t++) {
-        var tClsL = readConfig("tileClassLeft" + t, "").trim();
-        var tClsR = readConfig("tileClassRight" + t, "").trim();
-        var tSc = readConfig("tileShortcut" + t, "").trim();
+        var tClsL = String(readConfig("tileClassLeft" + t, "")).trim();
+        var tClsR = String(readConfig("tileClassRight" + t, "")).trim();
+        var tSc = String(readConfig("tileShortcut" + t, "")).trim();
         var tSplit = readConfig("tileSplitPercent" + t, 50) / 100.0;
         var tWPct = readConfig("tileWidthPercent" + t, 100) / 100.0;
         var tHPct = readConfig("tileHeightPercent" + t, 100) / 100.0;
@@ -952,19 +1003,46 @@
         var tOpc = readConfig("tileOpacity" + t, 100);
         var tAllD = readConfig("tileAllDesktops" + t, false);
         var tAHide = readConfig("tileAutoHide" + t, false);
-        var tDir = readConfig("tileDirection" + t, "top").trim() || "top";
+        var tDir = String(readConfig("tileDirection" + t, "top")).trim() || "top";
         var tOrient =
-            readConfig("tileOrientation" + t, "horizontal").trim() ||
+            String(readConfig("tileOrientation" + t, "horizontal")).trim() ||
             "horizontal";
-        // A tile pair needs at least one class configured, plus a shortcut.
-        if ((tClsL === "" && tClsR === "") || tSc === "") continue;
+        var tLayout = String(readConfig("tileLayout" + t, "")).trim();
+        var tRawClasses = readConfig("tileClasses" + t, "");
+        var tClasses = [];
+        if (tRawClasses) {
+            try {
+                var parsedClasses = JSON.parse(String(tRawClasses));
+                if (Array.isArray(parsedClasses))
+                    tClasses = parsedClasses.map(function (c) {
+                        return String(c || "").trim();
+                    });
+            } catch (e) {
+                tClasses = [];
+            }
+        }
+        if (!tLayout) {
+            if (tClsL || tClsR) {
+                tLayout = tOrient === "vertical" ? "rows2" : "cols2";
+                tClasses = [tClsL, tClsR];
+            }
+        }
+        if (!TILE_LAYOUTS[tLayout]) tLayout = "cols2";
+        var tCellCount = tileLayoutCellCount(tLayout);
+        while (tClasses.length < tCellCount) tClasses.push("");
+        tClasses = tClasses.slice(0, tCellCount);
+        var tHasClass = tClasses.some(function (c) {
+            return c !== "";
+        });
+        // A tile layout needs at least one class configured, plus a shortcut.
+        if (!tHasClass || tSc === "") continue;
 
         var pairId = String(t);
         tileConfig[pairId] = {
             idx: t,
             shortcut: tSc,
-            classLeft: tClsL,
-            classRight: tClsR,
+            layout: tLayout,
+            classes: tClasses,
             splitPct: tSplit,
             widthPct: tWPct,
             heightPct: tHPct,
@@ -973,37 +1051,38 @@
             allDesktops: tAllD,
             autoHide: tAHide,
             direction: tDir,
-            orientation: tOrient,
         };
 
-        ((id, shortcut, classLeft, classRight) => {
+        ((id, shortcut) => {
+            var tile = tileConfig[id];
             registerOwnShortcut(
                 "DropdownTile-" + id,
-                "Dropdown tile: " +
-                    (classLeft || "—") +
-                    " | " +
-                    (classRight || "—"),
+                "Dropdown tile: " + tileLabel(tile),
                 shortcut,
                 () => {
                     toggleTile(id, shortcut);
                 },
             );
 
-            if (tileConfig[id].autoHide === true) {
+            if (tile.autoHide === true) {
                 workspace.windowActivated.connect((activeWin) => {
                     if (hiddenTiles[id] !== undefined) return;
-                    var wL = classLeft ? findByClass(classLeft) : null;
-                    var wR = classRight ? findByClass(classRight) : null;
-                    // Precedence gate (dockit B4): a docked window in the pair
-                    // means autoHide must not park either half (design §6.2).
-                    if (isDockedClass(classLeft) || isDockedClass(classRight))
-                        return;
+                    var current = tileConfig[id];
+                    var wins = tileWindows(current);
+                    // Precedence gate (dockit B4): a docked window in the
+                    // layout means autoHide must not park any cell.
+                    if (tileHasDockedClass(current)) return;
                     // We are (one of) the newly-active window(s) — don't self-hide.
-                    if (activeWin === wL || activeWin === wR) return;
+                    if (
+                        wins.some(function (win) {
+                            return win && win === activeWin;
+                        })
+                    )
+                        return;
                     hideTile(id);
                 });
             }
-        })(pairId, tSc, tClsL, tClsR);
+        })(pairId, tSc);
 
         tilesRegistered++;
     }
@@ -1805,13 +1884,7 @@
             var tile = tileConfig[id];
             entries.push({
                 section: "tiles",
-                label:
-                    "Tile " +
-                    tile.idx +
-                    ": " +
-                    (tile.classLeft || "—") +
-                    " | " +
-                    (tile.classRight || "—"),
+                label: "Tile " + tile.idx + ": " + tileLabel(tile),
                 shortcut: tile.shortcut,
                 key: "tileShortcut" + tile.idx,
             });
