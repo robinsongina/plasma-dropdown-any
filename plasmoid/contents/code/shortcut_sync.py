@@ -366,6 +366,35 @@ def _live_owners_for_key(key):
     return owners
 
 
+def _configured_keys_for_action(component, action, component_friendly,
+                                friendly):
+    """Owner's current configured keys (KGlobalAccel.shortcut), or None.
+
+    Requested keys from the live query (`keys`) are the active keys; the
+    action's current configured list can additionally include keys that are
+    not currently active and must survive a selective conflict clear.
+    """
+    action_id = "[%s]" % ", ".join(
+        _gvariant_str(s) for s in (component, action, component_friendly, friendly)
+    )
+    raw = _gdbus(
+        "/kglobalaccel", "org.kde.KGlobalAccel", "shortcut", action_id,
+    )
+    if raw is None:
+        return None
+    parsed = _parse_gvariant(raw)
+    if not (isinstance(parsed, (list, tuple)) and parsed
+            and isinstance(parsed[0], (list, tuple))):
+        return None
+    keys = []
+    for raw_key in parsed[0]:
+        try:
+            keys.append(int(raw_key))
+        except (TypeError, ValueError):
+            return None
+    return keys
+
+
 def _set_shortcut(component, action, component_friendly, friendly, keys):
     # KGlobalAccel actionId order: componentUnique, actionUnique,
     # componentFriendly, actionFriendly.
@@ -499,13 +528,29 @@ def apply_shortcut(action, description, shortcut, component="kwin",
     for entry in conflict_plan.values():
         owner = entry["owner"]
         remove_keys = entry["remove"]
+        configured = _configured_keys_for_action(
+            owner["component"], owner["action"],
+            owner["component_friendly"], owner["friendly"],
+        )
+        if configured is None:
+            print("shortcut_sync: cannot read configured keys of %s"
+                  % owner["action"], file=sys.stderr)
+            ok = False
+            continue
+        # Keep both the configured/current keys and the live active keys
+        # minus the conflicting ones, so an inactive configured shortcut is
+        # not dropped by the rewrite.
         remaining = []
-        for raw_key in owner.get("active_keys", []):
-            try:
-                k = int(raw_key)
-            except (TypeError, ValueError):
-                continue
-            if k not in remove_keys:
+        seen = set()
+        for source in (configured, owner.get("active_keys", [])):
+            for raw_key in source:
+                try:
+                    k = int(raw_key)
+                except (TypeError, ValueError):
+                    continue
+                if k in remove_keys or k in seen:
+                    continue
+                seen.add(k)
                 remaining.append(k)
         # Reassigning means the confirmed conflicting keys now belong to this
         # action, including another Dropdown Any action the dialog listed.
