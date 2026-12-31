@@ -355,11 +355,15 @@
         hideTokens[trackingKey] = (hideTokens[trackingKey] || 0) + 1;
     }
 
-    function scheduleMinimize(trackingKey, win, delayMs, startOpacity) {
+    function scheduleMinimize(trackingKey, win, delayMs, startOpacity, stillHidden) {
         cancelPendingMinimize(trackingKey);
         var token = hideTokens[trackingKey];
         var start = Date.now();
         var from = (typeof startOpacity === "number" && startOpacity > 0) ? startOpacity : 1.0;
+        function isStillHidden() {
+            if (typeof stillHidden === "function") return stillHidden();
+            return hiddenWindows[trackingKey] !== undefined;
+        }
         function tick() {
             if (hideTokens[trackingKey] !== token) {
                 // Shown again while fading: give the opacity back.
@@ -370,7 +374,7 @@
                 }
                 return;
             }
-            if (hiddenWindows[trackingKey] === undefined) return; // untracked
+            if (!isStillHidden()) return; // untracked
             var elapsed = Date.now() - start;
             if (elapsed >= delayMs) {
                 try {
@@ -542,10 +546,27 @@
             };
         });
 
+        // Let the slide-out play, then minimize each window (see
+        // scheduleMinimize): KWin 6.8 pulls parked windows back into view a few
+        // seconds later (or on a desktop click), and only minimize prevents it.
+        present.forEach((win, idx) => {
+            scheduleMinimize(
+                "tile:" + pairId + ":" + idx,
+                win,
+                MINIMIZE_DELAY_MS,
+                win.opacity,
+                function () {
+                    return hiddenTiles[pairId] !== undefined;
+                },
+            );
+        });
+
         dbg(
             "auto/shortcut hide → tile " +
                 pairId +
-                "\nAction: hidden (slide-out, " +
+                "\nAction: hidden (slide-out + minimize in " +
+                MINIMIZE_DELAY_MS +
+                " ms, " +
                 direction +
                 ")",
         );
@@ -755,7 +776,12 @@
         }
 
         // ── Show ──────────────────────────────────────────────────────────────
-        if (isHidden) delete hiddenTiles[pairId];
+        if (isHidden) {
+            delete hiddenTiles[pairId];
+            present.forEach((_win, idx) => {
+                cancelPendingMinimize("tile:" + pairId + ":" + idx);
+            });
+        }
 
         present.forEach((win) => {
             win.keepAbove = true;
