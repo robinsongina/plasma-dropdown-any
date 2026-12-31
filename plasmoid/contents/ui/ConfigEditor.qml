@@ -559,6 +559,37 @@ Item {
         bridge.run("save", _buildConfig())
     }
 
+    // One row of the Global shortcuts grid: label + editable key sequence.
+    component GlobalShortcutField: RowLayout {
+        id: field
+        property string label: ""
+        property string prop: ""
+        spacing: Kirigami.Units.smallSpacing
+
+        Controls.Label {
+            text: field.label
+            Layout.preferredWidth: 190
+        }
+
+        KQuickControls.KeySequenceItem {
+            Layout.preferredWidth: 130
+            keySequence: root[field.prop]
+            checkForConflictsAgainst: 0  // asked by requestShortcut
+            onKeySequenceModified: {
+                var seq = keySequence.toString()
+                var p = field.prop
+                var prev = root[p]
+                root.requestShortcut(seq, prev, function() {
+                    root[p] = seq
+                    root.dirty = true
+                }, function() {
+                    root[p] = ""
+                    root[p] = prev
+                })
+            }
+        }
+    }
+
     // ── UI ────────────────────────────────────────────────────────────────────
     Controls.ScrollView {
         id: scrollView
@@ -1843,61 +1874,84 @@ Item {
             }
 
             // ── Global shortcuts ────────────────────────────────────────────────
-            // Fixed, single-instance shortcuts (not per-slot) — repeat the last
-            // activated slot/tile, and live-resize the currently focused dropdown.
-            Kirigami.Card {
+            // Plain rows with a heading + separator (no Kirigami.Card): a
+            // Card whose contentItem is a layout with many rows did not
+            // propagate the last row's height (same problem fixed in the
+            // shortcuts window), so its border cut through and overlapped the
+            // Developer options card.
+            ColumnLayout {
                 Layout.fillWidth: true
+                spacing: Kirigami.Units.smallSpacing
 
-                header: Kirigami.Heading {
+                Kirigami.Heading {
                     level: 3
-                    padding: Kirigami.Units.smallSpacing
                     text: qsTr("Global shortcuts")
                 }
+                Kirigami.Separator { Layout.fillWidth: true }
 
-                contentItem: GridLayout {
-                    columns: 2
-                    columnSpacing: Kirigami.Units.largeSpacing
-                    rowSpacing: Kirigami.Units.smallSpacing
-
-                    Repeater {
-                        model: [
-                            { label: qsTr("Repeat last activated slot/tile"), prop: "repeatLastShortcut" },
-                            { label: qsTr("Increase height"),                 prop: "resizeHeightIncShortcut" },
-                            { label: qsTr("Decrease height"),                 prop: "resizeHeightDecShortcut" },
-                            { label: qsTr("Increase width"),                  prop: "resizeWidthIncShortcut" },
-                            { label: qsTr("Decrease width"),                  prop: "resizeWidthDecShortcut" },
-                            { label: qsTr("Release active temp slot"),        prop: "releaseTempSlotShortcut" },
-                            { label: qsTr("List slots/tiles + shortcuts"),    prop: "listShortcutsShortcut" },
-                            { label: qsTr("Dock focused window to left edge"),  prop: "dockLeftShortcut" },
-                            { label: qsTr("Dock focused window to right edge"), prop: "dockRightShortcut" },
-                            { label: qsTr("Release all docked windows"),         prop: "dockReleaseAllShortcut" }
-                        ]
-                        delegate: RowLayout {
-                            spacing: Kirigami.Units.smallSpacing
-
-                            Controls.Label {
-                                text: modelData.label
-                                Layout.preferredWidth: 190
-                            }
-
-                            KQuickControls.KeySequenceItem {
-                                Layout.preferredWidth: 130
-                                keySequence: root[modelData.prop]
-                                checkForConflictsAgainst: 0  // asked by requestShortcut
-                                onKeySequenceModified: {
-                                    var seq = keySequence.toString()
-                                    var prop = modelData.prop
-                                    var prev = root[prop]
-                                    requestShortcut(seq, prev, function() {
-                                        root[prop] = seq
-                                        dirty = true
-                                    }, function() {
-                                        root[prop] = ""
-                                        root[prop] = prev
-                                    })
-                                }
-                            }
-                        }
+                RowLayout {
+                    spacing: Kirigami.Units.largeSpacing
+                    GlobalShortcutField {
+                        label: qsTr("Repeat last activated slot/tile")
+                        prop: "repeatLastShortcut"
+                        Layout.fillWidth: true
+                    }
+                    GlobalShortcutField {
+                        label: qsTr("Increase height")
+                        prop: "resizeHeightIncShortcut"
+                        Layout.fillWidth: true
+                    }
+                }
+                RowLayout {
+                    spacing: Kirigami.Units.largeSpacing
+                    GlobalShortcutField {
+                        label: qsTr("Decrease height")
+                        prop: "resizeHeightDecShortcut"
+                        Layout.fillWidth: true
+                    }
+                    GlobalShortcutField {
+                        label: qsTr("Increase width")
+                        prop: "resizeWidthIncShortcut"
+                        Layout.fillWidth: true
+                    }
+                }
+                RowLayout {
+                    spacing: Kirigami.Units.largeSpacing
+                    GlobalShortcutField {
+                        label: qsTr("Decrease width")
+                        prop: "resizeWidthDecShortcut"
+                        Layout.fillWidth: true
+                    }
+                    GlobalShortcutField {
+                        label: qsTr("Release active temp slot")
+                        prop: "releaseTempSlotShortcut"
+                        Layout.fillWidth: true
+                    }
+                }
+                RowLayout {
+                    spacing: Kirigami.Units.largeSpacing
+                    GlobalShortcutField {
+                        label: qsTr("List slots/tiles + shortcuts")
+                        prop: "listShortcutsShortcut"
+                        Layout.fillWidth: true
+                    }
+                    GlobalShortcutField {
+                        label: qsTr("Dock focused window to left edge")
+                        prop: "dockLeftShortcut"
+                        Layout.fillWidth: true
+                    }
+                }
+                RowLayout {
+                    spacing: Kirigami.Units.largeSpacing
+                    GlobalShortcutField {
+                        label: qsTr("Dock focused window to right edge")
+                        prop: "dockRightShortcut"
+                        Layout.fillWidth: true
+                    }
+                    GlobalShortcutField {
+                        label: qsTr("Release all docked windows")
+                        prop: "dockReleaseAllShortcut"
+                        Layout.fillWidth: true
                     }
                 }
             }
