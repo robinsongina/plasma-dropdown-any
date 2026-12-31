@@ -330,6 +330,39 @@ def _owners_of_key(key):
     return _owners_index.get(int(key), [])
 
 
+def _live_owners_for_key(key):
+    """Fresh KGlobalAccel owners of `key`, or None when the query failed.
+
+    Uses getGlobalShortcutsByKey(i), which takes a plain key int instead of
+    the (ai)/(i) struct parameters of globalShortcutsByKey. Conflict clearing
+    uses this instead of the batch snapshot so an owner that moved its key or
+    another client that acquired it after the snapshot is handled live.
+    """
+    raw = _gdbus(
+        "/kglobalaccel", "org.kde.KGlobalAccel", "getGlobalShortcutsByKey",
+        str(int(key)),
+    )
+    if raw is None:
+        return None
+    parsed = _parse_gvariant(raw)
+    if not (isinstance(parsed, (list, tuple)) and parsed
+            and isinstance(parsed[0], (list, tuple))):
+        return None
+    owners = []
+    for record in parsed[0]:
+        if not isinstance(record, (list, tuple)) or len(record) < 8:
+            continue
+        active_keys = record[6] if isinstance(record[6], (list, tuple)) else []
+        owners.append({
+            "action": str(record[0]),
+            "friendly": str(record[1]),
+            "component": str(record[2]),
+            "component_friendly": str(record[3]),
+            "active_keys": active_keys,
+        })
+    return owners
+
+
 def _set_shortcut(component, action, component_friendly, friendly, keys):
     # KGlobalAccel actionId order: componentUnique, actionUnique,
     # componentFriendly, actionFriendly.
@@ -436,35 +469,63 @@ def apply_shortcut(action, description, shortcut, component="kwin",
             if _action_exists(component, action) is not False:
                 return False
 
-    # Reassign: clear the other actions that still hold the same keys, now
-    # that our own binding is committed in the daemon. The snapshot was
-    # updated incrementally by _set_shortcut, so no full rebuild is needed.
-    if _owners_index is None:
-        return False
+    # Reassign: query live owners of each target key after our binding is
+    # committed rather than trusting the batch snapshot, and clear only the
+    # conflicting keys so any unrelated keys of that owner are preserved.
+    ok = True
+    conflict_plan = {}
     for key in keys:
-        if _owners_index is None:
-            return False
-        owners = list(_owners_index.get(int(key), []))
+        owners = _live_owners_for_key(key)
+        if owners is None:
+            print("shortcut_sync: cannot query owners of key %s" % key,
+                  file=sys.stderr)
+            ok = False
+            continue
         for owner in owners:
             owner_component = owner["component"]
             owner_action = owner["action"]
             if owner_component == component and owner_action == action:
                 continue
-            # Reassigning means the confirmed shortcut now belongs to this
-            # action, including another Dropdown Any action the dialog listed.
-            if _set_shortcut(
-                component=owner_component,
-                action=owner_action,
-                component_friendly=owner["component_friendly"],
-                friendly=owner["friendly"],
-                keys=[],
-            ) is None:
-                return False
-    return True
+            ident = (owner_component, owner_action)
+            entry = conflict_plan.get(ident)
+            if entry is None:
+                entry = {"owner": owner, "remove": set()}
+                conflict_plan[ident] = entry
+            entry["remove"].add(int(key))
+
+    for entry in conflict_plan.values():
+        owner = entry["owner"]
+        remove_keys = entry["remove"]
+        remaining = []
+        for raw_key in owner.get("active_keys", []):
+            try:
+                k = int(raw_key)
+            except (TypeError, ValueError):
+                continue
+            if k not in remove_keys:
+                remaining.append(k)
+        # Reassigning means the confirmed conflicting keys now belong to this
+        # action, including another Dropdown Any action the dialog listed.
+        # Failures still clear the remaining owners and report False at the end.
+        if _set_shortcut(
+            component=owner["component"],
+            action=owner["action"],
+            component_friendly=owner["component_friendly"],
+            friendly=owner["friendly"],
+            keys=remaining,
+        ) is None:
+            ok = False
+    return ok
 
 
 def apply_shortcuts(entries):
-    """Apply (action, description, shortcut) entries; True if all succeeded."""
+    """Apply (action, description, shortcut) entries in order.
+
+    Best-effort, not atomic/transactional: entries committed before a failure
+    stay live. Returns True only when every entry succeeded; on False the
+    caller must treat the live state as partially applied and retry the same
+    delta (config-helper.sh only writes config files after True).
+    """
     planned = list(entries)
     need_index = False
     for _action, _description, shortcut in planned:
