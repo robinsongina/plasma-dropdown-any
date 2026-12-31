@@ -20,7 +20,7 @@ import shutil
 import subprocess
 import sys
 
-from PyQt6.QtCore import QObject, QUrl, pyqtSlot
+from PyQt6.QtCore import QObject, QProcess, QTimer, QUrl, pyqtSignal, pyqtSlot
 from PyQt6.QtDBus import QDBusConnection
 from PyQt6.QtGui import QGuiApplication, QIcon
 from PyQt6.QtQml import QQmlApplicationEngine
@@ -40,28 +40,66 @@ class ShortcutStore(QObject):
     reload-script subcommand runs, so the script re-registers the shortcuts.
     """
 
-    @pyqtSlot(str, result=str)
-    def conflicts(self, sequence):
-        """JSON list of other KGlobalAccel actions holding `sequence`.
+    # Async conflict-query result: (requestId, JSON list or "" when unknown).
+    conflictsReady = pyqtSignal(int, str)
 
-        Reuses the plasmoid's shortcut_sync (single implementation of the
-        KGlobalAccel D-Bus queries); returns [] when it is not installed.
-        """
+    def __init__(self):
+        super().__init__()
+        self._conflict_queue = []
+        self._conflict_process = None
+        self._conflict_request_id = 0
+
+    def _conflicts_helper(self):
         sync_path = os.path.expanduser(
             "~/.local/share/plasma/plasmoids/org.kde.plasma.dropdownany/contents/code"
         )
-        try:
-            if sync_path not in sys.path:
-                sys.path.insert(0, sync_path)
-            import shortcut_sync
-            shortcut_sync.reset_owner_cache()
-            result = shortcut_sync.conflicts_for(sequence)
-        except Exception:
-            return ""
-        if result is None:
-            # Query failed: empty string signals "unknown", distinct from [].
-            return ""
-        return json.dumps(result)
+        return os.path.join(sync_path, "config-helper.sh")
+
+    @pyqtSlot(int, str)
+    def checkConflicts(self, request_id, sequence):
+        """Queue an asynchronous conflict query (never blocks the UI)."""
+        self._conflict_queue.append((request_id, sequence))
+        self._pump_conflicts()
+
+    def _pump_conflicts(self):
+        if self._conflict_process is not None or not self._conflict_queue:
+            return
+        request_id, sequence = self._conflict_queue.pop(0)
+        helper = self._conflicts_helper()
+        if not os.path.isfile(helper):
+            self.conflictsReady.emit(request_id, "")
+            QTimer.singleShot(0, self._pump_conflicts)
+            return
+        self._conflict_request_id = request_id
+        process = QProcess(self)
+        self._conflict_process = process
+        process.finished.connect(self._on_conflict_finished)
+        process.errorOccurred.connect(self._on_conflict_error)
+        process.start(helper, ["shortcut-conflicts", sequence])
+
+    def _on_conflict_finished(self, exit_code, exit_status):
+        process = self._conflict_process
+        if process is None:
+            return
+        stdout = bytes(process.readAllStandardOutput()).decode(
+            "utf-8", "replace"
+        ).strip()
+        self._conflict_process = None
+        process.deleteLater()
+        ok = (exit_code == 0
+              and exit_status == QProcess.ExitStatus.NormalExit)
+        self.conflictsReady.emit(self._conflict_request_id,
+                                 stdout if ok else "")
+        self._pump_conflicts()
+
+    def _on_conflict_error(self, error):
+        process = self._conflict_process
+        if process is None or error != QProcess.ProcessError.FailedToStart:
+            return
+        self._conflict_process = None
+        process.deleteLater()
+        self.conflictsReady.emit(self._conflict_request_id, "")
+        QTimer.singleShot(0, self._pump_conflicts)
 
     @pyqtSlot(str, result=bool)
     def save(self, changes_json):
@@ -107,6 +145,7 @@ class ShortcutStore(QObject):
 
 
 class ShortcutsService(QObject):
+
     """D-Bus surface the KWin script calls: Show(entriesJson)."""
 
     def __init__(self):

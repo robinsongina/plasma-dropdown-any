@@ -36,6 +36,11 @@ Kirigami.ApplicationWindow {
     // reassignment (the model did not change, so the binding needs a nudge).
     property int sequenceTick: 0
     property var pendingShortcut: null
+    // Async conflict queries: requests and their results are paired FIFO;
+    // only one modal decision is active at a time so choices keep their order.
+    property int _nextConflictId: 1
+    property var _conflictRequests: []
+    property var _conflictResults: []
 
     onEntriesJsonChanged: {
         overrides = ({})
@@ -85,43 +90,73 @@ Kirigami.ApplicationWindow {
         return edited !== undefined ? edited : entry.shortcut
     }
 
+    Connections {
+        target: shortcutStore
+        function onConflictsReady(requestId, result) {
+            root._onConflictsReady(requestId, result)
+        }
+    }
+
     // Own reassignment question: the KeySequenceItem built-in conflict dialog
     // renders "%1(I18N_ARGUMENT_MISSING)" for multiple conflicting actions in
-    // the installed KQuickControlsPrivate. Conflicts come from shortcutStore.
+    // the installed KQuickControlsPrivate. Conflicts are queried off the GUI
+    // thread via shortcutStore.checkConflicts; the result arrives later.
     function requestShortcut(entry, sequence) {
-        var response = ""
-        try {
-            response = String(shortcutStore.conflicts(sequence))
-        } catch (e) {
-            response = ""
-        }
-        var list = null
-        if (response !== "") {
-            try {
-                list = JSON.parse(response)
-            } catch (e) {
-                list = null
+        var requestId = _nextConflictId++
+        _conflictRequests.push({ id: requestId, entry: entry, sequence: sequence })
+        shortcutStore.checkConflicts(requestId, sequence)
+    }
+
+    function _onConflictsReady(requestId, result) {
+        _conflictResults.push({ id: requestId, result: result })
+        _processConflictQueue()
+    }
+
+    function _processConflictQueue() {
+        while (pendingShortcut === null
+               && _conflictRequests.length > 0
+               && _conflictResults.length > 0) {
+            var request = _conflictRequests[0]
+            var resultIndex = -1
+            for (var r = 0; r < _conflictResults.length; r++) {
+                if (_conflictResults[r].id === request.id) {
+                    resultIndex = r
+                    break
+                }
             }
-        }
-        if (list === null) {
-            pendingShortcut = { entry: entry, sequence: sequence }
-            conflictDialog.message = qsTr("Could not check whether shortcut '%1' is already used by another action.\n\nAssign it anyway?")
-                .arg(sequence)
+            if (resultIndex < 0)
+                return
+            _conflictRequests.shift()
+            var response = _conflictResults.splice(resultIndex, 1)[0].result
+            var list = null
+            if (response !== "") {
+                try {
+                    list = JSON.parse(response)
+                } catch (e) {
+                    list = null
+                }
+            }
+            if (list === null) {
+                pendingShortcut = { entry: request.entry, sequence: request.sequence }
+                conflictDialog.message = qsTr("Could not check whether shortcut '%1' is already used by another action.\n\nAssign it anyway?")
+                    .arg(request.sequence)
+                conflictDialog.open()
+                return
+            }
+            if (list.length === 0) {
+                setShortcut(request.entry, request.sequence)
+                continue
+            }
+            var lines = []
+            for (var i = 0; i < list.length; i++)
+                lines.push(qsTr("Action '%1' of %2").arg(list[i].friendly).arg(list[i].component_friendly))
+            pendingShortcut = { entry: request.entry, sequence: request.sequence }
+            conflictDialog.message = qsTr("Shortcut '%1' is already assigned to the following actions:\n%2\n\nDo you want to reassign it?")
+                .arg(request.sequence)
+                .arg(lines.join("\n"))
             conflictDialog.open()
             return
         }
-        if (list.length === 0) {
-            setShortcut(entry, sequence)
-            return
-        }
-        var lines = []
-        for (var i = 0; i < list.length; i++)
-            lines.push(qsTr("Action '%1' of %2").arg(list[i].friendly).arg(list[i].component_friendly))
-        pendingShortcut = { entry: entry, sequence: sequence }
-        conflictDialog.message = qsTr("Shortcut '%1' is already assigned to the following actions:\n%2\n\nDo you want to reassign it?")
-            .arg(sequence)
-            .arg(lines.join("\n"))
-        conflictDialog.open()
     }
 
     QQC.Dialog {
@@ -159,8 +194,11 @@ Kirigami.ApplicationWindow {
             root.sequenceTick++
         }
         onClosed: {
+            var p = root.pendingShortcut
             root.pendingShortcut = null
-            root.sequenceTick++
+            if (p)
+                root.sequenceTick++
+            Qt.callLater(function() { root._processConflictQueue() })
         }
     }
 
