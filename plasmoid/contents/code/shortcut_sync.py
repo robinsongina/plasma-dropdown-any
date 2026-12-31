@@ -341,11 +341,13 @@ def _set_shortcut(component, action, component_friendly, friendly, keys):
         "/kglobalaccel", "org.kde.KGlobalAccel", "setShortcut",
         action_id, key_list, "uint32 %d" % NO_AUTOLOADING,
     )
-    if out is not None:
+    if out is None:
+        # Timeout/transport error can happen after the daemon committed the
+        # change; drop the snapshot so the next lookup rebuilds fresh state.
+        reset_owner_cache()
+    else:
         returned = _returned_keys(out)
         if returned is None:
-            # Cannot trust what the daemon applied; drop the snapshot so a
-            # later lookup does not clear keys based on stale ownership.
             reset_owner_cache()
         else:
             _update_cached_action(
@@ -462,22 +464,18 @@ def apply_shortcut(action, description, shortcut, component="kwin",
 
 
 def apply_shortcuts(entries):
-    """Validate and apply (action, description, shortcut) entries atomically."""
-    planned = []
+    """Apply (action, description, shortcut) entries; True if all succeeded."""
+    planned = list(entries)
     need_index = False
-    for action, description, shortcut in entries:
-        keys = parse_shortcut(shortcut)
-        if keys is None:
-            print("shortcut_sync: cannot parse %r for %s; left unchanged"
-                  % (shortcut, action), file=sys.stderr)
-            return False
-        planned.append((action, description, shortcut))
-        if keys:
+    for _action, _description, shortcut in planned:
+        if parse_shortcut(shortcut):
             need_index = True
+            break
     if need_index and not _ensure_index():
         print("shortcut_sync: cannot read KGlobalAccel owners", file=sys.stderr)
         return False
+    ok = True
     for action, description, shortcut in planned:
         if not apply_shortcut(action, description, shortcut):
-            return False
-    return True
+            ok = False
+    return ok
