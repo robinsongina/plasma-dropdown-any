@@ -49,6 +49,13 @@ Item {
     // Responses from finished conflict queries, paired FIFO with
     // _pendingShortcuts once the modal dialog has a decision.
     property var  _shortcutResults: []
+    // Bumped to force KeySequenceItem bindings to re-read the model after a
+    // cancelled reassignment (the model did not change, so the binding needs
+    // a nudge; writing empty then prev fails when prev is already empty).
+    property int  sequenceTick: 0
+    // Monotonic row ids for slot/temp/tile models so queued conflict requests
+    // keep targeting the same row when rows are inserted or removed.
+    property int  _nextRowUid: 1
 
     // Fixed global shortcuts (not per-slot) — repeat-last and live resize.
     // Defaults mirror what main.js used before these became configurable.
@@ -80,6 +87,22 @@ Item {
     property int    tempSlotAnimationDuration: 250
 
     // Screen names built natively from Qt.application.screens
+    // Declarative catalog for the Global shortcuts section. Rendered via a
+    // Repeater outside any Kirigami.Card, which avoids the card height bug
+    // while keeping one single list to add/remove/reorder entries.
+    readonly property var globalShortcuts: [
+        { label: qsTr("Repeat last activated slot/tile"), prop: "repeatLastShortcut" },
+        { label: qsTr("Increase height"),                 prop: "resizeHeightIncShortcut" },
+        { label: qsTr("Decrease height"),                 prop: "resizeHeightDecShortcut" },
+        { label: qsTr("Increase width"),                  prop: "resizeWidthIncShortcut" },
+        { label: qsTr("Decrease width"),                  prop: "resizeWidthDecShortcut" },
+        { label: qsTr("Release active temp slot"),        prop: "releaseTempSlotShortcut" },
+        { label: qsTr("List slots/tiles + shortcuts"),    prop: "listShortcutsShortcut" },
+        { label: qsTr("Dock focused window to left edge"),  prop: "dockLeftShortcut" },
+        { label: qsTr("Dock focused window to right edge"), prop: "dockRightShortcut" },
+        { label: qsTr("Release all docked windows"),         prop: "dockReleaseAllShortcut" }
+    ]
+
     readonly property var screenNames: {
         var names = [qsTr("At cursor screen")]
         for (var i = 0; i < Qt.application.screens.length; i++) {
@@ -143,21 +166,18 @@ Item {
             var p = pending
             pending = null
             if (p) {
-                p.apply()
+                root._applyShortcut(p)
             }
         }
         onRejected: {
-            var p = pending
             pending = null
-            if (p) {
-                p.revert()
-            }
+            root._revertShortcut()
         }
         onClosed: {
             var p = pending
             pending = null
             if (p) {
-                p.revert()
+                root._revertShortcut()
             }
             // Defer until the close path has fully finished, otherwise a new
             // dialog opened here can be closed/reverted by the dying dialog.
@@ -186,9 +206,46 @@ Item {
     // ── shortcut conflict flow ────────────────────────────────────────────────
     // Ask config-helper.sh which other KGlobalAccel actions hold `seq`; apply
     // immediately when it is free, otherwise show our own reassignment dialog.
-    function requestShortcut(seq, prev, applyFn, revertFn) {
-        _pendingShortcuts.push({ seq: seq, prev: prev, apply: applyFn, revert: revertFn })
+    // Targets are resolved when the request is processed (not snapshotted at
+    // enqueue time), so a cancelled second edit cannot restore a stale value
+    // and a row removal/index shift cannot redirect the edit to another row.
+    function requestShortcut(target, seq) {
+        _pendingShortcuts.push({ target: target, seq: seq })
         bridge.run("shortcut-conflicts", seq)
+    }
+
+    function _rowIndexOf(model, rowId) {
+        for (var i = 0; i < model.count; i++) {
+            if (model.get(i).rowId === rowId)
+                return i
+        }
+        return -1
+    }
+
+    function _applyShortcut(pending) {
+        var target = pending.target
+        if (target.kind === "prop") {
+            root[target.prop] = pending.seq
+            root.dirty = true
+        } else if (target.kind === "model") {
+            var idx = _rowIndexOf(target.model, target.rowId)
+            if (idx >= 0) {
+                target.model.set(idx, { shortcut: pending.seq })
+                root.dirty = true
+            }
+        }
+        root.sequenceTick++
+    }
+
+    function _revertShortcut() {
+        // Just force the KeySequenceItem to re-read the current model value.
+        root.sequenceTick++
+    }
+
+    // Force KeySequenceItem bindings to re-read when sequenceTick changes.
+    function displaySequence(value) {
+        void sequenceTick
+        return value
     }
 
     function _onShortcutConflicts(exitCode, stdout) {
@@ -226,7 +283,7 @@ Item {
                 return
             }
             if (list.length === 0) {
-                pending.apply()
+                root._applyShortcut(pending)
                 continue
             }
             var lines = []
@@ -273,6 +330,7 @@ Item {
                 var s = slots[i]
                 var isTemp = s.temporary === true
                 var entry = {
+                    rowId:         _nextRowUid++,
                     windowClass:   isTemp ? "" : (s.windowClass || ""),
                     shortcut:      s.shortcut      || "",
                     widthPercent:  s.widthPercent  !== undefined ? s.widthPercent  : 100,
@@ -294,6 +352,7 @@ Item {
             for (var j = 0; j < tiles.length; j++) {
                 var t = tiles[j]
                 tileModel.append({
+                    rowId:         _nextRowUid++,
                     classLeft:     t.classLeft     || "",
                     classRight:    t.classRight    || "",
                     shortcut:      t.shortcut      || "",
@@ -393,6 +452,7 @@ Item {
     // ── slot helpers ──────────────────────────────────────────────────────────
     function addSlot() {
         regularSlotModel.append({
+            rowId: _nextRowUid++,
             windowClass: "", shortcut: "",
             widthPercent: 100, heightPercent: 50,
             screenTarget: 0, opacity: 100,
@@ -404,6 +464,7 @@ Item {
 
     function addSlotWithClass(cls) {
         regularSlotModel.append({
+            rowId: _nextRowUid++,
             windowClass: cls, shortcut: "",
             widthPercent: 100, heightPercent: 50,
             screenTarget: 0, opacity: 100,
@@ -424,6 +485,7 @@ Item {
     // (or via the global "Release active temp slot" shortcut).
     function addTempSlot() {
         tempSlotModel.append({
+            rowId: _nextRowUid++,
             shortcut: "",
             widthPercent: 100, heightPercent: 50,
             screenTarget: 0, opacity: 100,
@@ -456,6 +518,7 @@ Item {
     // ── tile pair helpers ────────────────────────────────────────────────────
     function addTile() {
         tileModel.append({
+            rowId: _nextRowUid++,
             classLeft: "", classRight: "", shortcut: "",
             splitPercent: 50, widthPercent: 100, heightPercent: 100,
             screenTarget: 0, opacity: 100,
@@ -573,19 +636,12 @@ Item {
 
         KQuickControls.KeySequenceItem {
             Layout.preferredWidth: 130
-            keySequence: root[field.prop]
+            keySequence: root.displaySequence(root[field.prop])
             checkForConflictsAgainst: 0  // asked by requestShortcut
             onKeySequenceModified: {
-                var seq = keySequence.toString()
-                var p = field.prop
-                var prev = root[p]
-                root.requestShortcut(seq, prev, function() {
-                    root[p] = seq
-                    root.dirty = true
-                }, function() {
-                    root[p] = ""
-                    root[p] = prev
-                })
+                root.requestShortcut(
+                    { kind: "prop", prop: field.prop },
+                    keySequence.toString())
             }
         }
     }
@@ -851,19 +907,12 @@ Item {
 
                                 KQuickControls.KeySequenceItem {
                                     Layout.preferredWidth: 140
-                                    keySequence: model.shortcut
+                                    keySequence: root.displaySequence(model.shortcut)
                                     checkForConflictsAgainst: 0  // asked by requestShortcut
                                     onKeySequenceModified: {
-                                        var seq = keySequence.toString()
-                                        var idx = slotRow.slotIdx
-                                        var prev = regularSlotModel.get(idx).shortcut
-                                        requestShortcut(seq, prev, function() {
-                                            regularSlotModel.set(idx, { shortcut: seq })
-                                            dirty = true
-                                        }, function() {
-                                            regularSlotModel.set(idx, { shortcut: "" })
-                                            regularSlotModel.set(idx, { shortcut: prev })
-                                        })
+                                        root.requestShortcut(
+                                            { kind: "model", model: regularSlotModel, rowId: model.rowId },
+                                            keySequence.toString())
                                     }
                                 }
 
@@ -1111,19 +1160,12 @@ Item {
 
                                 KQuickControls.KeySequenceItem {
                                     Layout.preferredWidth: 140
-                                    keySequence: model.shortcut
+                                    keySequence: root.displaySequence(model.shortcut)
                                     checkForConflictsAgainst: 0  // asked by requestShortcut
                                     onKeySequenceModified: {
-                                        var seq = keySequence.toString()
-                                        var idx = tempSlotRow.slotIdx
-                                        var prev = tempSlotModel.get(idx).shortcut
-                                        requestShortcut(seq, prev, function() {
-                                            tempSlotModel.set(idx, { shortcut: seq })
-                                            dirty = true
-                                        }, function() {
-                                            tempSlotModel.set(idx, { shortcut: "" })
-                                            tempSlotModel.set(idx, { shortcut: prev })
-                                        })
+                                        root.requestShortcut(
+                                            { kind: "model", model: tempSlotModel, rowId: model.rowId },
+                                            keySequence.toString())
                                     }
                                 }
 
@@ -1514,19 +1556,12 @@ Item {
 
                                 KQuickControls.KeySequenceItem {
                                     Layout.preferredWidth: 140
-                                    keySequence: model.shortcut
+                                    keySequence: root.displaySequence(model.shortcut)
                                     checkForConflictsAgainst: 0  // asked by requestShortcut
                                     onKeySequenceModified: {
-                                        var seq = keySequence.toString()
-                                        var idx = tileRow.tileIdx
-                                        var prev = tileModel.get(idx).shortcut
-                                        requestShortcut(seq, prev, function() {
-                                            tileModel.set(idx, { shortcut: seq })
-                                            dirty = true
-                                        }, function() {
-                                            tileModel.set(idx, { shortcut: "" })
-                                            tileModel.set(idx, { shortcut: prev })
-                                        })
+                                        root.requestShortcut(
+                                            { kind: "model", model: tileModel, rowId: model.rowId },
+                                            keySequence.toString())
                                     }
                                 }
 
@@ -1874,11 +1909,10 @@ Item {
             }
 
             // ── Global shortcuts ────────────────────────────────────────────────
-            // Plain rows with a heading + separator (no Kirigami.Card): a
-            // Card whose contentItem is a layout with many rows did not
-            // propagate the last row's height (same problem fixed in the
-            // shortcuts window), so its border cut through and overlapped the
-            // Developer options card.
+            // Plain heading + separator + Repeater rows outside any Card: a
+            // Kirigami.Card with a layout/Repeater contentItem did not
+            // propagate the last row's height and overlapped Developer
+            // options (same problem fixed in the shortcuts window).
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: Kirigami.Units.smallSpacing
@@ -1889,69 +1923,18 @@ Item {
                 }
                 Kirigami.Separator { Layout.fillWidth: true }
 
-                RowLayout {
-                    spacing: Kirigami.Units.largeSpacing
-                    GlobalShortcutField {
-                        label: qsTr("Repeat last activated slot/tile")
-                        prop: "repeatLastShortcut"
-                        Layout.fillWidth: true
-                    }
-                    GlobalShortcutField {
-                        label: qsTr("Increase height")
-                        prop: "resizeHeightIncShortcut"
-                        Layout.fillWidth: true
-                    }
-                }
-                RowLayout {
-                    spacing: Kirigami.Units.largeSpacing
-                    GlobalShortcutField {
-                        label: qsTr("Decrease height")
-                        prop: "resizeHeightDecShortcut"
-                        Layout.fillWidth: true
-                    }
-                    GlobalShortcutField {
-                        label: qsTr("Increase width")
-                        prop: "resizeWidthIncShortcut"
-                        Layout.fillWidth: true
-                    }
-                }
-                RowLayout {
-                    spacing: Kirigami.Units.largeSpacing
-                    GlobalShortcutField {
-                        label: qsTr("Decrease width")
-                        prop: "resizeWidthDecShortcut"
-                        Layout.fillWidth: true
-                    }
-                    GlobalShortcutField {
-                        label: qsTr("Release active temp slot")
-                        prop: "releaseTempSlotShortcut"
-                        Layout.fillWidth: true
-                    }
-                }
-                RowLayout {
-                    spacing: Kirigami.Units.largeSpacing
-                    GlobalShortcutField {
-                        label: qsTr("List slots/tiles + shortcuts")
-                        prop: "listShortcutsShortcut"
-                        Layout.fillWidth: true
-                    }
-                    GlobalShortcutField {
-                        label: qsTr("Dock focused window to left edge")
-                        prop: "dockLeftShortcut"
-                        Layout.fillWidth: true
-                    }
-                }
-                RowLayout {
-                    spacing: Kirigami.Units.largeSpacing
-                    GlobalShortcutField {
-                        label: qsTr("Dock focused window to right edge")
-                        prop: "dockRightShortcut"
-                        Layout.fillWidth: true
-                    }
-                    GlobalShortcutField {
-                        label: qsTr("Release all docked windows")
-                        prop: "dockReleaseAllShortcut"
-                        Layout.fillWidth: true
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: 2
+                    columnSpacing: Kirigami.Units.largeSpacing
+                    rowSpacing: Kirigami.Units.smallSpacing
+
+                    Repeater {
+                        model: root.globalShortcuts
+                        delegate: GlobalShortcutField {
+                            label: modelData.label
+                            prop: modelData.prop
+                        }
                     }
                 }
             }
