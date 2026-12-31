@@ -322,30 +322,30 @@ def apply_shortcut(action, description, shortcut, component="kwin",
 
     # Reassign: clear the other actions that still hold the same keys, now
     # that our own binding is committed in the daemon.
+    ok = True
     for key in keys:
         owners = _owners_of_key(key)
         if owners is None:
-            # Cannot verify the current owners; leave them untouched rather
-            # than guessing (our own binding above is already committed).
+            # Cannot verify/clear the current owners: report the failure
+            # instead of claiming the reassignment succeeded.
+            ok = False
             continue
         for owner in owners:
             owner_component = owner["component"]
             owner_action = owner["action"]
             if owner_component == component and owner_action == action:
                 continue
-            # Never clear another action of this same plugin here; slot/tile
-            # duplicates are validated separately and stale actions are removed
-            # by the KWin script on load.
-            if owner_component == component and owner_action.startswith(OUR_PREFIXES):
-                continue
-            _set_shortcut(
+            # Reassigning means the confirmed shortcut now belongs to this
+            # action, including another Dropdown Any action the dialog listed.
+            if _set_shortcut(
                 component=owner_component,
                 action=owner_action,
                 component_friendly=owner["component_friendly"],
                 friendly=owner["friendly"],
                 keys=[],
-            )
-    return True
+            ) is None:
+                ok = False
+    return ok
 
 
 def apply_shortcuts(entries):
