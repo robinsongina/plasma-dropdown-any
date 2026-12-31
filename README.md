@@ -235,12 +235,24 @@ plasma-dropdown-any/
 │       └── code/config-helper.sh    # kwinrc/DBus bridge — no compiled backend
 ├── configure                        # Shortcut: opens the settings window standalone
 ├── install.sh                       # kpackagetool6 install (both packages) + reload KWin
+├── tests/
+│   └── test_shortcut_sync.py        # KGlobalAccel conflict-clearing regression tests (mocked D-Bus)
 └── uninstall.sh
 ```
 
 Config is stored in `~/.config/kwinrc` under `[Script-plasma-dropdown-any]`.
 
 Shortcuts are stored in `~/.config/kglobalshortcutsrc` under `[kwin]` with key `DropdownAny-<windowClass>`.
+
+---
+
+## Tests
+
+KGlobalAccel D-Bus calls are mocked, so no live session is needed:
+
+```bash
+python3 -m unittest discover -s tests
+```
 
 ---
 
